@@ -6,4 +6,4 @@ pub mod transport;
 
 // Atalhos, para usar "lanshare_net::run_connection" direto.
 pub use connection::{run_connection, ConnectionEvent, DisconnectReason};
-pub use transport::{connect, resolve, Incoming, Link, Listener};
+pub use transport::{connect, resolve, Incoming, Link, Listener, RttProbe};

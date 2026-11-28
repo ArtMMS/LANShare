@@ -4,9 +4,11 @@
 //! - janela: só o som do app daquela janela;
 //! - som desligado (botão 🔊 do seletor): nenhum som.
 //!
-//! Bitrate adaptativo (AdaptiveBitrate): a cada segundo olha as filas dos espectadores.
-//! Se alguém está ficando para trás, baixa o bitrate (a imagem fica menos nítida, mas não trava);
-//! quando todos estão em dia, sobe de novo aos poucos. Segue o espectador mais lento.
+//! Bitrate adaptativo (AdaptiveBitrate): a cada segundo olha as filas e o ping dos espectadores.
+//! Se alguém está ficando para trás, ou o ping dele começa a subir (a rede está enchendo),
+//! baixa o bitrate (a imagem fica menos nítida, mas não trava); no piso do bitrate, cai de 30
+//! para 15 FPS. Quando todos estão em dia, volta aos poucos (primeiro o FPS, depois o bitrate).
+//! Segue o espectador com a pior conexão.
 //! (As mensagens de debug "diag" são temporárias, para investigar o travamento ao reiniciar o `share`.)
 
 use crate::app_windows;
@@ -62,6 +64,12 @@ const MIN_BITRATE_FRACTION: u32 = 4;
 
 /// ...nem abaixo disto.
 const MIN_BITRATE_BPS: u32 = 1_000_000;
+
+/// Segundos seguidos no piso do bitrate, ainda sem dar conta, antes de cair para metade do FPS.
+const FLOOR_SECS_TO_HALVE_FPS: u32 = 2;
+
+/// Só cai para metade do FPS quem transmite a pelo menos isto (30 -> 15; 15 continua 15).
+const MIN_FPS_TO_HALVE: u32 = 30;
 
 /// Opções escolhidas antes de transmitir.
 #[derive(Debug, Clone, Copy)]
@@ -294,7 +302,7 @@ fn canvas_size(height: u32) -> (u32, u32) {
 
 // ───────────────────────────── Bitrate adaptativo ─────────────────────────────
 
-/// Decide o bitrate a cada segundo, pelas filas dos espectadores.
+/// Decide o bitrate (e o FPS) a cada segundo, pelas filas e pelo ping dos espectadores.
 /// Desce rápido quando alguém não dá conta; sobe devagar quando todos estão em dia.
 #[derive(Debug)]
 pub(crate) struct AdaptiveBitrate {
@@ -306,41 +314,81 @@ pub(crate) struct AdaptiveBitrate {
     current: u32,
     /// Segundos seguidos com todos em dia.
     calm_secs: u32,
+    /// Segundos seguidos no piso, ainda sem dar conta.
+    floor_secs: u32,
+    /// Pode cair para metade do FPS (transmite a 30 FPS ou mais).
+    can_halve_fps: bool,
+    /// 1 = FPS normal; 2 = metade do FPS.
+    fps_divider: u32,
 }
 
 impl AdaptiveBitrate {
-    pub(crate) fn new(target: u32) -> Self {
+    /// `target`: o bitrate normal; `fps`: o FPS escolhido.
+    pub(crate) fn new(target: u32, fps: u32) -> Self {
         Self {
             target,
             min: (target / MIN_BITRATE_FRACTION).max(MIN_BITRATE_BPS).min(target),
             current: target,
             calm_secs: 0,
+            floor_secs: 0,
+            can_halve_fps: fps >= MIN_FPS_TO_HALVE,
+            fps_divider: 1,
         }
     }
 
     /// Chamado a cada segundo. Devolve o bitrate novo, se ele mudou.
+    /// O FPS também pode mudar: leia `fps_divider()` depois.
     pub(crate) fn update(&mut self, congestion: Congestion) -> Option<u32> {
-        // Alguém não está dando conta: desce já
-        if congestion.overflowed || congestion.max_queued >= QUEUE_HIGH {
+        // Alguém não está dando conta (fila cheia ou ping subindo): desce já
+        if congestion.overflowed || congestion.max_queued >= QUEUE_HIGH || congestion.ping_rising {
             self.calm_secs = 0;
+
+            // Já no piso do bitrate: o que resta é mandar menos imagens
+            if self.current <= self.min {
+                self.floor_secs += 1;
+                if self.can_halve_fps
+                    && self.fps_divider == 1
+                    && self.floor_secs >= FLOOR_SECS_TO_HALVE_FPS
+                {
+                    self.fps_divider = 2;
+                    self.floor_secs = 0;
+                }
+                return None;
+            }
+
             let lower = ((self.current as f64 * DOWN_FACTOR) as u32).max(self.min);
             return self.change_to(lower);
         }
+        self.floor_secs = 0;
 
-        // Todos em dia: conta os segundos; no meio do caminho, só espera
-        if congestion.max_queued <= QUEUE_LOW {
+        // Todos em dia (fila vazia e ping de volta ao normal): conta os segundos;
+        // no meio do caminho, só espera
+        if congestion.max_queued <= QUEUE_LOW && !congestion.ping_unsettled {
             self.calm_secs += 1;
         } else {
             self.calm_secs = 0;
         }
 
-        if self.calm_secs >= CALM_SECS_TO_RAISE && self.current < self.target {
-            self.calm_secs = 0;
-            let higher = ((self.current as f64 * UP_FACTOR) as u32).min(self.target);
-            return self.change_to(higher);
+        if self.calm_secs >= CALM_SECS_TO_RAISE {
+            // Volta primeiro o FPS, depois o bitrate
+            if self.fps_divider > 1 {
+                self.calm_secs = 0;
+                self.fps_divider = 1;
+                return None;
+            }
+            if self.current < self.target {
+                self.calm_secs = 0;
+                let higher = ((self.current as f64 * UP_FACTOR) as u32).min(self.target);
+                return self.change_to(higher);
+            }
         }
 
         None
+    }
+
+    /// 1 = FPS normal; 2 = mandando metade das imagens (conexão ruim mesmo no piso do bitrate).
+    pub(crate) fn fps_divider(&self) -> u32 {
+        self.fps_divider
     }
 
     fn change_to(&mut self, bitrate: u32) -> Option<u32> {
@@ -357,7 +405,7 @@ impl AdaptiveBitrate {
 
     /// A qualidade está reduzida (alguém está com a conexão instável)?
     pub(crate) fn is_reduced(&self) -> bool {
-        self.current < self.target
+        self.current < self.target || self.fps_divider > 1
     }
 }
 
@@ -380,7 +428,7 @@ fn run(
     let mut current = target;
     events.debug("run: captura iniciada");
     let mut encoder: Option<HwEncoder> = None;
-    let mut adaptive = AdaptiveBitrate::new(bitrate_for(settings.height, settings.fps));
+    let mut adaptive = AdaptiveBitrate::new(bitrate_for(settings.height, settings.fps), settings.fps);
 
     let (canvas_w, canvas_h) = canvas_size(settings.height);
 
@@ -487,16 +535,18 @@ fn run(
             continue;
         }
 
-        // Chegou antes da hora: descarta (folga de 1/4 de intervalo para o jitter)
+        // Chegou antes da hora: descarta (folga de 1/4 de intervalo para o jitter).
+        // Com a conexão ruim, o adaptativo pode pedir metade das imagens
+        let send_interval = frame_interval * adaptive.fps_divider();
         let now = Instant::now();
-        if now + frame_interval / 4 < next_frame_at {
+        if now + send_interval / 4 < next_frame_at {
             skipped += 1;
             continue;
         }
-        next_frame_at = if now > next_frame_at + frame_interval {
-            now + frame_interval // ficou muito para trás: recomeça a agenda daqui
+        next_frame_at = if now > next_frame_at + send_interval {
+            now + send_interval // ficou muito para trás: recomeça a agenda daqui
         } else {
-            next_frame_at + frame_interval
+            next_frame_at + send_interval
         };
 
         // O encoder nasce no primeiro frame enviado (já no bitrate que o adaptativo decidiu)
@@ -561,15 +611,22 @@ fn run(
         }
 
         if report_start.elapsed() >= REPORT_INTERVAL {
-            // Bitrate adaptativo: alguém está ficando para trás?
+            // Bitrate adaptativo: alguém está ficando para trás (fila ou ping)?
             let congestion = sink.take_congestion();
-            if let Some(bitrate) = adaptive.update(congestion) {
+            let divider_before = adaptive.fps_divider();
+            let changed = adaptive.update(congestion);
+            if let Some(bitrate) = changed {
                 encoder.set_bitrate(bitrate);
+            }
+            if changed.is_some() || adaptive.fps_divider() != divider_before {
                 events.debug(format!(
-                    "bitrate: {:.1} Mbps (maior fila: {} imagem(ns), perdeu imagens: {})",
-                    mbps(bitrate),
+                    "bitrate: {:.1} Mbps, {} FPS (maior fila: {} imagem(ns), perdeu imagens: {}, pior ping: {} ms, ping subindo: {})",
+                    mbps(adaptive.current()),
+                    settings.fps / adaptive.fps_divider(),
                     congestion.max_queued,
-                    congestion.overflowed
+                    congestion.overflowed,
+                    congestion.worst_ping.as_millis(),
+                    congestion.ping_rising
                 ));
             }
 
@@ -688,22 +745,36 @@ mod tests {
     use super::*;
 
     fn calm() -> Congestion {
-        Congestion { max_queued: 0, overflowed: false }
+        Congestion::default()
     }
 
     fn jammed() -> Congestion {
-        Congestion { max_queued: QUEUE_HIGH, overflowed: false }
+        Congestion {
+            max_queued: QUEUE_HIGH,
+            ..Congestion::default()
+        }
+    }
+
+    fn ping_rising() -> Congestion {
+        Congestion {
+            ping_rising: true,
+            ping_unsettled: true,
+            ..Congestion::default()
+        }
     }
 
     #[test]
     fn desce_rapido_ate_o_piso_quando_alguem_nao_da_conta() {
-        let mut adaptive = AdaptiveBitrate::new(6_000_000);
+        let mut adaptive = AdaptiveBitrate::new(6_000_000, 15);
 
         assert_eq!(adaptive.update(jammed()), Some(4_200_000));
         assert!(adaptive.is_reduced());
 
         // Encher a fila (perder imagens) também faz descer
-        let overflow = Congestion { max_queued: 0, overflowed: true };
+        let overflow = Congestion {
+            overflowed: true,
+            ..Congestion::default()
+        };
         assert_eq!(adaptive.update(overflow), Some(2_940_000));
 
         // Continua descendo até o piso (1/4 do normal) e para nele
@@ -716,7 +787,7 @@ mod tests {
 
     #[test]
     fn sobe_devagar_quando_todos_estao_em_dia() {
-        let mut adaptive = AdaptiveBitrate::new(6_000_000);
+        let mut adaptive = AdaptiveBitrate::new(6_000_000, 15);
         adaptive.update(jammed()); // 4,2 Mbps
 
         // Precisa de CALM_SECS_TO_RAISE segundos seguidos em dia para subir 15%
@@ -734,13 +805,16 @@ mod tests {
 
     #[test]
     fn fila_no_meio_do_caminho_mantem_e_zera_a_contagem() {
-        let mut adaptive = AdaptiveBitrate::new(6_000_000);
+        let mut adaptive = AdaptiveBitrate::new(6_000_000, 15);
         adaptive.update(jammed()); // 4,2 Mbps
 
         adaptive.update(calm());
         adaptive.update(calm());
         // Fila de 2 imagens: nem desce, nem conta como "em dia"
-        let middle = Congestion { max_queued: 2, overflowed: false };
+        let middle = Congestion {
+            max_queued: 2,
+            ..Congestion::default()
+        };
         assert_eq!(adaptive.update(middle), None);
         assert_eq!(adaptive.current(), 4_200_000);
 
@@ -751,12 +825,74 @@ mod tests {
     }
 
     #[test]
+    fn ping_subindo_desce_antes_da_fila_encher_e_espera_ele_voltar() {
+        let mut adaptive = AdaptiveBitrate::new(6_000_000, 15);
+
+        // As filas estão vazias, mas o ping subiu: já desce
+        assert_eq!(adaptive.update(ping_rising()), Some(4_200_000));
+
+        // Ping ainda um pouco acima do normal: não sobe
+        let unsettled = Congestion {
+            ping_unsettled: true,
+            ..Congestion::default()
+        };
+        for _ in 0..5 {
+            assert_eq!(adaptive.update(unsettled), None);
+        }
+
+        // Voltou ao normal: sobe depois de CALM_SECS_TO_RAISE segundos
+        assert_eq!(adaptive.update(calm()), None);
+        assert_eq!(adaptive.update(calm()), None);
+        assert_eq!(adaptive.update(calm()), Some(4_830_000));
+    }
+
+    #[test]
+    fn no_piso_cai_para_metade_do_fps_e_volta_primeiro_o_fps() {
+        let mut adaptive = AdaptiveBitrate::new(6_000_000, 30);
+
+        // Desce até o piso (1,5 Mbps)
+        while adaptive.current() > 1_500_000 {
+            adaptive.update(jammed());
+        }
+        assert_eq!(adaptive.fps_divider(), 1);
+
+        // Continua sem dar conta no piso: depois de FLOOR_SECS_TO_HALVE_FPS segundos, 15 FPS
+        assert_eq!(adaptive.update(jammed()), None);
+        assert_eq!(adaptive.fps_divider(), 1);
+        assert_eq!(adaptive.update(jammed()), None);
+        assert_eq!(adaptive.fps_divider(), 2);
+        assert!(adaptive.is_reduced());
+
+        // Melhorou: o FPS volta primeiro...
+        adaptive.update(calm());
+        adaptive.update(calm());
+        assert_eq!(adaptive.update(calm()), None);
+        assert_eq!(adaptive.fps_divider(), 1);
+
+        // ...e só depois o bitrate sobe
+        adaptive.update(calm());
+        adaptive.update(calm());
+        assert_eq!(adaptive.update(calm()), Some(1_724_999)); // 1,5 Mbps x 1,15
+    }
+
+    #[test]
+    fn a_15_fps_nao_cai_mais() {
+        let mut adaptive = AdaptiveBitrate::new(6_000_000, 15);
+        for _ in 0..20 {
+            adaptive.update(jammed());
+        }
+        assert_eq!(adaptive.fps_divider(), 1);
+    }
+
+    #[test]
     fn piso_nunca_fica_abaixo_de_1_mbps() {
         // 720p a 15 FPS = 2 Mbps: 1/4 seria 0,5 Mbps, mas o piso é 1 Mbps
-        let mut adaptive = AdaptiveBitrate::new(2_000_000);
+        let mut adaptive = AdaptiveBitrate::new(2_000_000, 15);
         for _ in 0..10 {
             adaptive.update(jammed());
         }
         assert_eq!(adaptive.current(), 1_000_000);
     }
 }
+
+

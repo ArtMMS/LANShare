@@ -2,14 +2,23 @@
 //! Hoje é o StreamServer (a porta de quem transmite, com a lista de espectadores).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 /// O quanto os espectadores estão ficando para trás, desde a última pergunta.
+/// O padrão (`Default`) é "todos em dia".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Congestion {
     /// Maior fila de vídeo (em imagens) que algum espectador chegou a ter.
     pub max_queued: usize,
     /// Algum espectador encheu a fila e perdeu imagens (vai esperar um keyframe).
     pub overflowed: bool,
+    /// O ping de algum espectador subiu bem acima do normal dele (a rede está enchendo:
+    /// é hora de baixar a qualidade antes de travar).
+    pub ping_rising: bool,
+    /// O ping de algum espectador ainda não voltou ao normal (não é hora de subir a qualidade).
+    pub ping_unsettled: bool,
+    /// Maior ping entre os espectadores (para o debug).
+    pub worst_ping: Duration,
 }
 
 pub trait StreamSink: Send + Sync + 'static {
@@ -32,3 +41,4 @@ pub trait StreamSink: Send + Sync + 'static {
     /// Um pacote Opus (20 ms de som) para todos que assistem.
     fn send_audio(&self, timestamp_us: u64, data: Arc<Vec<u8>>);
 }
+

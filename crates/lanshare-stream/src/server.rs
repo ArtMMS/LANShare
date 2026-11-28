@@ -7,8 +7,8 @@
 //!    perder um quadro, ele manda KeyframeRequest.
 //!
 //! É o StreamSink da transmissão: cada espectador tem a própria fila (quem atrasa perde vídeo,
-//! nunca som) e só começa a receber num keyframe. O tamanho das filas também diz ao bitrate
-//! adaptativo (stream.rs) se alguém não está dando conta.
+//! nunca som) e só começa a receber num keyframe. O tamanho das filas e o ping de cada um
+//! (PingTracker) dizem ao bitrate adaptativo (stream.rs) se alguém não está dando conta.
 //!
 //! Um servidor por transmissão. Sempre chame `stop()` ao terminar: é ele que fecha a porta.
 
@@ -18,8 +18,8 @@ use lanshare_core::protocol::{
     read_message, ticket_looks_valid, write_message, AudioFrame, Message, VideoFrame,
     PROTOCOL_VERSION, REJECT_INVALID_TICKET, REJECT_PROTOCOL_MISMATCH, WATCH_TICKET_TTL,
 };
-use lanshare_net::{run_connection, ConnectionEvent, Link, Listener};
-use std::collections::HashMap;
+use lanshare_net::{run_connection, ConnectionEvent, Link, Listener, RttProbe};
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -39,6 +39,20 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Tempo para o StreamStopped chegar aos espectadores antes de fechar as conexões.
 const STOP_GRACE: Duration = Duration::from_millis(300);
 
+// ── Ping de cada espectador (bitrate adaptativo) ──
+
+/// O ping "normal" de um espectador é o menor visto nesta janela (acompanha mudanças de rota).
+const PING_BASELINE_WINDOW: Duration = Duration::from_secs(30);
+
+/// Ping acima do normal por pelo menos isto (ou por esta fração do normal, o que for maior)
+/// = a rede está enchendo.
+const PING_RISE_MIN: Duration = Duration::from_millis(40);
+const PING_RISE_FRACTION: f64 = 0.5;
+
+/// Ping até isto acima do normal (ou esta fração, o que for maior) = voltou ao normal.
+const PING_SETTLED_MIN: Duration = Duration::from_millis(15);
+const PING_SETTLED_FRACTION: f64 = 0.2;
+
 /// Intervalo mínimo entre dois keyframes pedidos por espectadores que perderam quadros
 /// (vários pedindo juntos geram um keyframe só; keyframe demais pesa na rede).
 const KEYFRAME_REQUEST_COOLDOWN: Duration = Duration::from_millis(500);
@@ -57,6 +71,66 @@ struct Viewer {
     peak_queued: usize,
     /// Encheu a fila (e perdeu imagens) desde a última pergunta.
     overflowed: bool,
+    /// O ping desta conexão comparado com o normal dela.
+    ping: PingTracker,
+}
+
+/// Como está o ping de um espectador, comparado com o normal dele.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PingState {
+    Normal,
+    /// Acima do normal, mas pouco: não sobe a qualidade ainda.
+    Unsettled,
+    /// Bem acima do normal: a rede está enchendo.
+    Rising,
+}
+
+fn classify_ping(rtt: Duration, baseline: Duration) -> PingState {
+    let rise = PING_RISE_MIN.max(baseline.mul_f64(PING_RISE_FRACTION));
+    let settled = PING_SETTLED_MIN.max(baseline.mul_f64(PING_SETTLED_FRACTION));
+
+    if rtt > baseline + rise {
+        PingState::Rising
+    } else if rtt > baseline + settled {
+        PingState::Unsettled
+    } else {
+        PingState::Normal
+    }
+}
+
+/// Guarda o ping de um espectador ao longo do tempo (uma amostra por pergunta do bitrate).
+struct PingTracker {
+    probe: Option<RttProbe>,
+    samples: VecDeque<(Instant, Duration)>,
+}
+
+impl PingTracker {
+    fn new(probe: Option<RttProbe>) -> Self {
+        Self {
+            probe,
+            samples: VecDeque::new(),
+        }
+    }
+
+    /// Lê o ping agora e compara com o normal (o menor da janela). None = sem medida.
+    fn sample(&mut self, now: Instant) -> Option<(PingState, Duration)> {
+        let rtt = self.probe.as_ref()?.rtt();
+        Some((self.record(now, rtt), rtt))
+    }
+
+    fn record(&mut self, now: Instant, rtt: Duration) -> PingState {
+        self.samples.push_back((now, rtt));
+        while self
+            .samples
+            .front()
+            .is_some_and(|(at, _)| now.duration_since(*at) > PING_BASELINE_WINDOW)
+        {
+            self.samples.pop_front();
+        }
+
+        let baseline = self.samples.iter().map(|(_, rtt)| *rtt).min().unwrap_or(rtt);
+        classify_ping(rtt, baseline)
+    }
 }
 
 struct Inner {
@@ -93,7 +167,13 @@ impl Inner {
     }
 
     /// Registra o espectador. Se ele já estava conectado, a conexão antiga é encerrada.
-    fn add_viewer(&self, viewer_id: u64, tx: mpsc::UnboundedSender<Message>, stop: watch::Sender<bool>) -> u64 {
+    fn add_viewer(
+        &self,
+        viewer_id: u64,
+        tx: mpsc::UnboundedSender<Message>,
+        stop: watch::Sender<bool>,
+        probe: Option<RttProbe>,
+    ) -> u64 {
         let connection = self.next_connection.fetch_add(1, Ordering::Relaxed);
         let old = self.lock_viewers().insert(
             viewer_id,
@@ -105,6 +185,7 @@ impl Inner {
                 waiting_keyframe: true,
                 peak_queued: 0,
                 overflowed: false,
+                ping: PingTracker::new(probe),
             },
         );
         if let Some(old) = old {
@@ -240,8 +321,15 @@ impl StreamSink for StreamServer {
 
     fn take_congestion(&self) -> Congestion {
         let mut congestion = Congestion::default();
+        let now = Instant::now();
 
         for viewer in self.inner.lock_viewers().values_mut() {
+            if let Some((state, rtt)) = viewer.ping.sample(now) {
+                congestion.ping_rising |= state == PingState::Rising;
+                congestion.ping_unsettled |= state != PingState::Normal;
+                congestion.worst_ping = congestion.worst_ping.max(rtt);
+            }
+
             let now = viewer.queued.load(Ordering::Relaxed);
             congestion.max_queued = congestion.max_queued.max(viewer.peak_queued.max(now));
             congestion.overflowed |= viewer.overflowed;
@@ -345,7 +433,7 @@ async fn handle_viewer(mut stream: Link, addr: SocketAddr, inner: Arc<Inner>) {
     // Registra antes de responder: o que chegar no meio já fica na fila, depois do WatchAccepted
     let (tx, rx) = mpsc::unbounded_channel();
     let (stop_tx, stop_rx) = watch::channel(false);
-    let connection = inner.add_viewer(viewer_id, tx, stop_tx);
+    let connection = inner.add_viewer(viewer_id, tx, stop_tx, Some(stream.rtt_probe()));
 
     if write_message(&mut stream, &Message::WatchAccepted).await.is_err() {
         inner.remove_viewer(viewer_id, connection);
@@ -500,6 +588,29 @@ mod tests {
         });
 
         server.stop();
+    }
+
+    #[test]
+    fn ping_comparado_com_o_normal_do_espectador() {
+        let ms = Duration::from_millis;
+
+        // LAN (2 ms): precisa subir 40 ms para contar como "enchendo"
+        assert_eq!(classify_ping(ms(10), ms(2)), PingState::Normal);
+        assert_eq!(classify_ping(ms(30), ms(2)), PingState::Unsettled);
+        assert_eq!(classify_ping(ms(50), ms(2)), PingState::Rising);
+
+        // Ping normal alto (200 ms): a margem acompanha (metade = 100 ms)
+        assert_eq!(classify_ping(ms(260), ms(200)), PingState::Unsettled);
+        assert_eq!(classify_ping(ms(320), ms(200)), PingState::Rising);
+
+        // O normal é o menor da janela de 30 s
+        let mut tracker = PingTracker::new(None);
+        let start = Instant::now();
+        assert_eq!(tracker.record(start, ms(30)), PingState::Normal);
+        assert_eq!(tracker.record(start + ms(1000), ms(120)), PingState::Rising);
+        assert_eq!(tracker.record(start + ms(2000), ms(32)), PingState::Normal);
+        // Passou a janela: o normal vira o ping novo (rota mudou)
+        assert_eq!(tracker.record(start + ms(40_000), ms(120)), PingState::Normal);
     }
 
     #[test]

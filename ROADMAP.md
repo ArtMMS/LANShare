@@ -209,12 +209,12 @@ Loss Recovery
 - [x] Periodic keyframe as a fallback
 
 Ping-Based Adaptive Bitrate
-- [ ] Measure ping (RTT) per viewer in real time
-- [ ] Detect when ping starts rising above the normal value for that connection
-- [ ] Lower the bitrate in steps before the stream freezes
-- [ ] Raise the bitrate slowly when the connection recovers
-- [ ] With multiple viewers, adapt to the viewer with the worst connection
-- [ ] Lower the FPS (30 → 15) when the bitrate alone is not enough
+- [x] Measure ping (RTT) per viewer in real time
+- [x] Detect when ping starts rising above the normal value for that connection
+- [x] Lower the bitrate in steps before the stream freezes
+- [x] Raise the bitrate slowly when the connection recovers
+- [x] With multiple viewers, adapt to the viewer with the worst connection
+- [x] Lower the FPS (30 → 15) when the bitrate alone is not enough
 
 Direct Connection (IPv6)
 - [ ] Listen on IPv4 and IPv6 at the same time (dual-stack)

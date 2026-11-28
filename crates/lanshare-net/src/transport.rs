@@ -88,6 +88,23 @@ impl Link {
     pub fn connection(&self) -> &quinn::Connection {
         &self.connection
     }
+
+    /// Ping desta conexão, medido pelo próprio QUIC (continua valendo depois que o Link
+    /// vai para o run_connection).
+    pub fn rtt_probe(&self) -> RttProbe {
+        RttProbe(self.connection.clone())
+    }
+}
+
+/// Lê o ping (RTT) de uma conexão a qualquer momento. O QUIC mede em todo pacote confirmado,
+/// então o valor acompanha a rede quase em tempo real (já suavizado).
+#[derive(Clone)]
+pub struct RttProbe(quinn::Connection);
+
+impl RttProbe {
+    pub fn rtt(&self) -> Duration {
+        self.0.rtt()
+    }
 }
 
 impl AsyncRead for Link {

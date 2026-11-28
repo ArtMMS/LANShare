@@ -245,7 +245,7 @@ impl Lane {
             height,
             fps,
             encoder: None,
-            adaptive: AdaptiveBitrate::new(camera_bitrate(height, fps)),
+            adaptive: AdaptiveBitrate::new(camera_bitrate(height, fps), fps),
             frame_interval: Duration::from_secs_f64(1.0 / fps as f64),
             next_frame_at: Instant::now(),
             pending_timestamps: VecDeque::new(),
@@ -260,15 +260,17 @@ impl Lane {
             return Ok(());
         }
 
-        // Chegou antes da hora: pula (folga de 1/4 de intervalo para o jitter)
+        // Chegou antes da hora: pula (folga de 1/4 de intervalo para o jitter).
+        // Com a conexão ruim, o adaptativo pode pedir metade das imagens
+        let interval = self.frame_interval * self.adaptive.fps_divider();
         let now = Instant::now();
-        if now + self.frame_interval / 4 < self.next_frame_at {
+        if now + interval / 4 < self.next_frame_at {
             return Ok(());
         }
-        self.next_frame_at = if now > self.next_frame_at + self.frame_interval {
-            now + self.frame_interval
+        self.next_frame_at = if now > self.next_frame_at + interval {
+            now + interval
         } else {
-            self.next_frame_at + self.frame_interval
+            self.next_frame_at + interval
         };
 
         if self.encoder.is_none() {
@@ -439,3 +441,5 @@ fn camera_lost() -> BoxError {
     )
     .into()
 }
+
+
