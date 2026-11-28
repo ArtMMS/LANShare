@@ -12,13 +12,12 @@ use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
     read_message, write_message, Message, VideoFrame, PROTOCOL_VERSION, REJECT_INVALID_TICKET,
 };
-use lanshare_net::{run_connection, ConnectionEvent};
+use lanshare_net::{run_connection, ConnectionEvent, Link};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
@@ -212,7 +211,7 @@ async fn run(
 }
 
 /// Conecta em quem transmite e entrega o ingresso (tentando de novo se ele ainda não chegou lá).
-async fn open(addr: SocketAddr, ticket: &str) -> Result<TcpStream, String> {
+async fn open(addr: SocketAddr, ticket: &str) -> Result<Link, String> {
     let lost = |erro: std::io::Error| {
         format!(
             "{}: {erro}",
@@ -225,7 +224,7 @@ async fn open(addr: SocketAddr, ticket: &str) -> Result<TcpStream, String> {
     };
 
     for attempt in 1..=TICKET_ATTEMPTS {
-        let mut stream = match timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await {
+        let mut stream = match timeout(CONNECT_TIMEOUT, lanshare_net::connect(addr)).await {
             Ok(Ok(stream)) => stream,
             Ok(Err(erro)) => {
                 return Err(format!(
@@ -253,9 +252,6 @@ async fn open(addr: SocketAddr, ticket: &str) -> Result<TcpStream, String> {
                 ))
             }
         };
-
-        // Sem isso o TCP junta pacotes pequenos e atrasa o vídeo
-        let _ = stream.set_nodelay(true);
 
         let hello = Message::WatchHello {
             protocol_version: PROTOCOL_VERSION,

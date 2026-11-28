@@ -21,12 +21,11 @@ use lanshare_core::protocol::{
     read_message, write_message, Message, UserInfo, VideoFrame, DEFAULT_PORT, PROTOCOL_VERSION,
 };
 use lanshare_core::settings;
-use lanshare_net::{run_connection, ConnectionEvent};
+use lanshare_net::{run_connection, ConnectionEvent, Link};
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use viewer::Viewer;
@@ -50,7 +49,15 @@ pub async fn run(address_arg: Option<String>) -> io::Result<()> {
 
     println!("[client] Conectando em {address}...");
 
-    let mut stream = match timeout(CONNECT_TIMEOUT, TcpStream::connect(&address)).await {
+    let target = match lanshare_net::resolve(&address).await {
+        Ok(target) => target,
+        Err(erro) => {
+            println!("[client] Endereco invalido: {erro}");
+            std::process::exit(1);
+        }
+    };
+
+    let mut stream = match timeout(CONNECT_TIMEOUT, lanshare_net::connect(target)).await {
         Ok(Ok(stream)) => stream,
         Ok(Err(erro)) => {
             println!("[client] Nao foi possivel conectar: {erro}");
@@ -64,9 +71,6 @@ pub async fn run(address_arg: Option<String>) -> io::Result<()> {
             std::process::exit(1);
         }
     };
-
-    // Sem isso o TCP junta pacotes pequenos e atrasa o vídeo
-    let _ = stream.set_nodelay(true);
 
     // Se o Host recusou, o motivo já foi impresso dentro do handshake
     let Some((client_id, display_name, everyone)) = handshake(&mut stream, &username).await?
@@ -266,7 +270,7 @@ fn print_rooms(rooms: &[discovery::FoundRoom]) {
 /// e lê a resposta final.
 /// Devolve (nosso ID, nosso nome, todos na sala) ou None se fomos recusados.
 async fn handshake(
-    stream: &mut TcpStream,
+    stream: &mut Link,
     username: &str,
 ) -> io::Result<Option<(u64, String, Vec<UserInfo>)>> {
     // O campo do protocolo ainda se chama device_name, mas agora leva o nome de usuário

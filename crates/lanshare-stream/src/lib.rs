@@ -4,7 +4,7 @@
 //!
 //! A transmissão entrega os pacotes a um `StreamSink` (sink.rs) e avisa o que acontece
 //! por `StreamEvents` (events.rs). O `StreamServer` (server.rs) é o sink da v2.0:
-//! a porta TCP onde quem tem ingresso assiste.
+//! a porta (QUIC/UDP) onde quem tem ingresso assiste.
 
 pub mod app_windows;
 pub mod audio_capture;

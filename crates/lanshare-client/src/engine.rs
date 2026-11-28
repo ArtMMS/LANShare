@@ -6,6 +6,9 @@
 //! v2.0: a conexão com o Host é só a sala (usuários, avatares, efeitos sonoros e a coordenação).
 //! Assistir alguém abre uma conexão direta com quem transmite (Watcher, do lanshare-viewer);
 //! transmitir abre o próprio StreamServer (streaming.rs).
+//!
+//! v2.1: as conexões são QUIC (UDP, criptografadas). Se o Host não responde no QUIC, o Client
+//! confere pela porta TCP se ele é de uma versão antiga ou se o UDP está bloqueado.
 
 use crate::discovery;
 use crate::normalize_address;
@@ -14,11 +17,12 @@ use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
     read_message, write_message, Message, SfxFrame, StreamKind, StreamQuality, UserInfo,
     MAX_AVATAR_LEN, PROTOCOL_VERSION,
-    REJECT_PASSWORD_TIMEOUT, REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL, REJECT_WRONG_PASSWORD,
+    REJECT_PASSWORD_TIMEOUT, REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL, REJECT_USE_QUIC,
+    REJECT_WRONG_PASSWORD,
 };
 use lanshare_core::settings;
 use lanshare_core::sfx::{self, SfxCooldown, SfxInbox};
-use lanshare_net::{run_connection, ConnectionEvent};
+use lanshare_net::{run_connection, ConnectionEvent, Link};
 use lanshare_stream::{CameraSettings, CaptureTarget, PreviewSlot, StreamSettings};
 use lanshare_viewer::audio_player::{AudioOutputSetting, AudioVolume};
 use lanshare_viewer::{EventTx, TileRequester, TileWatcher, Watcher};
@@ -35,6 +39,9 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Tempo para conferir, por TCP, por que o Host não respondeu no QUIC.
+const LEGACY_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Tempo para o Bye chegar ao Host antes de fechar tudo.
 const STOP_GRACE: Duration = Duration::from_millis(300);
@@ -619,9 +626,9 @@ fn rejection_text(code: &str, reason: String) -> String {
             "tiempo agotado esperando la contraseña",
         ),
         REJECT_PROTOCOL_MISMATCH => tr(
-            "a sala usa uma versão incompatível do LANShare",
-            "the room uses an incompatible version of LANShare",
-            "la sala usa una versión incompatible de LANShare",
+            "a sala usa uma versão diferente do LANShare. Atualizem os dois para a mesma versão.",
+            "the room uses a different version of LANShare. Both need to update to the same version.",
+            "la sala usa una versión diferente de LANShare. Actualicen ambos a la misma versión.",
         ),
         _ => return reason,
     };
@@ -645,13 +652,26 @@ async fn run_session(
 ) -> SessionEnd {
     send(&events, json!({ "type": "connecting", "address": address }));
 
+    let target = match lanshare_net::resolve(&address).await {
+        Ok(target) => target,
+        Err(erro) => {
+            return SessionEnd::Failed(format!(
+                "{}: {erro}",
+                tr("Endereço inválido", "Invalid address", "Dirección no válida")
+            ))
+        }
+    };
+
     let connected = tokio::select! {
-        result = timeout(CONNECT_TIMEOUT, TcpStream::connect(&address)) => result,
+        result = timeout(CONNECT_TIMEOUT, lanshare_net::connect(target)) => result,
         _ = shutdown.changed() => return SessionEnd::Cancelled,
     };
     let mut stream = match connected {
         Ok(Ok(stream)) => stream,
         Ok(Err(erro)) => {
+            if let Some(text) = probe_failed_host(target, &username).await {
+                return SessionEnd::Failed(text);
+            }
             return SessionEnd::Failed(format!(
                 "{}: {erro}",
                 tr(
@@ -659,9 +679,12 @@ async fn run_session(
                     "Could not connect",
                     "No se pudo conectar"
                 )
-            ))
+            ));
         }
         Err(_) => {
+            if let Some(text) = probe_failed_host(target, &username).await {
+                return SessionEnd::Failed(text);
+            }
             return SessionEnd::Failed(format!(
                 "{} ({} s). {}",
                 tr("Tempo esgotado", "Timed out", "Tiempo agotado"),
@@ -671,15 +694,12 @@ async fn run_session(
                     "Check the IP, the Host's firewall and whether the room is open.",
                     "Revisa la IP, el firewall del Host y si la sala está abierta."
                 )
-            ))
+            ));
         }
     };
 
-    // Sem isso o TCP junta pacotes pequenos e atrasa as mensagens
-    let _ = stream.set_nodelay(true);
-
     // O IP do Host como eu o enxergo: é onde fica a transmissão dele ("ip: None" no protocolo)
-    let host_ip: Option<IpAddr> = stream.peer_addr().ok().map(|addr| addr.ip());
+    let host_ip: Option<IpAddr> = Some(stream.remote_address().ip());
 
     let (client_id, display_name, users, host_name) = match handshake(
         &mut stream,
@@ -899,9 +919,40 @@ async fn run_session(
     }
 }
 
+/// O Host não respondeu no QUIC: pergunta pela porta TCP o que houve.
+/// - Host antigo: recusa pela versão (ele ainda é TCP) -> é preciso atualizar.
+/// - Host novo: responde REJECT_USE_QUIC -> o UDP está sendo bloqueado no caminho.
+/// None = nem o TCP respondeu (IP errado, sala fechada ou tudo bloqueado).
+async fn probe_failed_host(target: SocketAddr, username: &str) -> Option<String> {
+    let probe = async {
+        let mut stream = TcpStream::connect(target).await.ok()?;
+        let hello = Message::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_name: username.to_string(),
+        };
+        write_message(&mut stream, &hello).await.ok()?;
+        read_message(&mut stream).await.ok()
+    };
+
+    let reply = timeout(LEGACY_PROBE_TIMEOUT, probe).await.ok().flatten()?;
+    let text = match reply {
+        Message::Rejected { code, .. } if code == REJECT_USE_QUIC => tr(
+            "O Host está aberto, mas a conexão UDP não chega até ele. Confira o Firewall do Host (o LANShare precisa de UDP liberado).",
+            "The Host is open, but the UDP connection does not reach it. Check the Host's firewall (LANShare needs UDP allowed).",
+            "El Host está abierto, pero la conexión UDP no llega. Revisa el firewall del Host (LANShare necesita UDP permitido).",
+        ),
+        _ => tr(
+            "O Host está usando uma versão antiga do LANShare. Peça para ele atualizar.",
+            "The Host is using an old version of LANShare. Ask them to update.",
+            "El Host está usando una versión antigua de LANShare. Pídele que lo actualice.",
+        ),
+    };
+    Some(text.to_string())
+}
+
 /// Manda o Hello e responde ao pedido de senha até o Host aceitar ou recusar.
 async fn handshake(
-    stream: &mut TcpStream,
+    stream: &mut Link,
     username: &str,
     shutdown: &mut watch::Receiver<bool>,
     password_rx: &mut mpsc::UnboundedReceiver<String>,

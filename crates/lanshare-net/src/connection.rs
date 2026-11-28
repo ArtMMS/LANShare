@@ -1,13 +1,14 @@
 //! Laço de uma conexão já aceita: Ping/Pong, Bye, mensagens e detecção de desconexão.
+//! A conexão é um `Link` QUIC (transport.rs); o formato das mensagens é o mesmo de antes.
 
 use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
     read_message, write_message, Message, HEARTBEAT_INTERVAL, HEARTBEAT_TIMEOUT,
 };
+use crate::transport::Link;
 use std::fmt;
 use std::io;
 use std::time::{Duration, Instant};
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 use tokio::time::interval;
 
@@ -45,13 +46,14 @@ impl fmt::Display for DisconnectReason {
                     "dejó de responder (timeout)"
                 )
             ),
-            // Fim de arquivo ou reset (erro 10054 no Windows): o outro lado sumiu sem Bye
+            // Fim do stream ou conexão fechada: o outro lado sumiu sem Bye
             Self::ConnectionLost(e)
                 if matches!(
                     e.kind(),
                     io::ErrorKind::UnexpectedEof
                         | io::ErrorKind::ConnectionReset
                         | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::NotConnected
                 ) =>
             {
                 write!(
@@ -98,7 +100,7 @@ pub enum ConnectionEvent {
 /// - `on_event`: chamada a cada ping medido e a cada mensagem recebida.
 ///   Precisa ser rápida: ela roda dentro do laço da conexão.
 pub async fn run_connection<F>(
-    stream: TcpStream,
+    link: Link,
     mut shutdown: watch::Receiver<bool>,
     mut outgoing: mpsc::UnboundedReceiver<Message>,
     mut on_event: F,
@@ -106,7 +108,7 @@ pub async fn run_connection<F>(
 where
     F: FnMut(ConnectionEvent),
 {
-    let (mut read_half, mut write_half) = stream.into_split();
+    let (mut read_half, mut write_half) = tokio::io::split(link);
 
     // Uma tarefa só para ler; ela entrega o que chega por este canal.
     let (tx, mut rx) = mpsc::channel::<io::Result<Message>>(16);

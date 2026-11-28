@@ -12,7 +12,7 @@ pub struct RoomInfo {
     /// Identifica a sala (o Client usa para não listar a mesma sala duas vezes).
     pub room_id: u64,
     pub name: String,
-    /// Porta TCP para conectar.
+    /// Porta para conectar (QUIC/UDP; v13 e anteriores: TCP).
     pub port: u16,
     pub protocol_version: u16,
     pub has_password: bool,

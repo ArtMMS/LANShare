@@ -41,3 +41,12 @@ rpassword = "7"
 
 # opus: comprime o som da transmissão (libopus, compilada junto; precisa do CMake no PATH).
 opus = "0.4"
+
+# quinn: conexões QUIC (UDP com entrega confiável e criptografia TLS 1.3).
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+
+# rustls: o TLS do QUIC (com a criptografia do ring, que compila sem NASM).
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+
+# rcgen: gera o certificado autoassinado de quem abre a porta.
+rcgen = "0.13"

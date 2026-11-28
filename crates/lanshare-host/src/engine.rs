@@ -8,6 +8,9 @@
 //!
 //! v2.0: o vídeo não passa pela conexão da sala. Quem transmite (o Host ou um Client) tem o
 //! próprio StreamServer; o Host só diz onde assistir e entrega os ingressos.
+//!
+//! v2.1: a sala é QUIC (UDP, criptografada) na DEFAULT_PORT. Na mesma porta, em TCP, o Host só
+//! responde "versão incompatível" aos Clients antigos (eles mostram o aviso para atualizar).
 
 use crate::discovery::{self, RoomSettings};
 use crate::events::{EventSender, HostEvent, LocalAddress, UserEntry};
@@ -18,12 +21,13 @@ use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
     new_watch_ticket, read_message, write_message, Message, SfxFrame, UserInfo, DEFAULT_PORT,
     HOST_USER_ID, MAX_AVATAR_LEN, PROTOCOL_VERSION, REJECT_PASSWORD_TIMEOUT,
-    REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL, REJECT_WRONG_PASSWORD, StreamKind, StreamQuality,
+    REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL, REJECT_USE_QUIC, REJECT_WRONG_PASSWORD, StreamKind,
+    StreamQuality,
     WATCH_NOT_STREAMING, WATCH_NO_TILE, WATCH_SELF,
 };
 use lanshare_core::settings;
 use lanshare_core::sfx::{self, SfxCooldown, SfxInbox};
-use lanshare_net::{run_connection, ConnectionEvent};
+use lanshare_net::{run_connection, ConnectionEvent, Link, Listener};
 use lanshare_stream::{
     CameraBroadcast, CameraSettings, CaptureTarget, PreviewSlot, StreamHandle, StreamServer,
     StreamSettings,
@@ -33,12 +37,13 @@ use lanshare_viewer::{TileWatcher, Watcher};
 use serde::Deserialize;
 use serde_json::Value;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self as std_mpsc, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::{oneshot, watch};
@@ -60,6 +65,9 @@ const MAX_ROOM_NAME_LEN: usize = 32;
 
 /// De quanto em quanto tempo o vigia confere se a transmissão do Host caiu sozinha.
 const STREAM_WATCH_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Tempo que um Client antigo (TCP) tem para mandar o Hello antes de ser ignorado.
+const LEGACY_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Opções da sala, escolhidas pelo Host antes de abrir.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -304,7 +312,12 @@ impl HostEngine {
             .build()?;
 
         let address = format!("0.0.0.0:{DEFAULT_PORT}");
-        let listener = runtime.block_on(TcpListener::bind(&address))?;
+        let listener = {
+            let _guard = runtime.enter();
+            Listener::bind((Ipv4Addr::UNSPECIFIED, DEFAULT_PORT).into())?
+        };
+        // Só para avisar os Clients antigos; se a porta TCP estiver ocupada, a sala abre igual
+        let legacy_listener = runtime.block_on(TcpListener::bind(&address));
 
         let (event_tx, event_rx) = std_mpsc::channel();
         let events = EventSender::new(event_tx);
@@ -370,6 +383,16 @@ impl HostEngine {
 
         // Avisa a sala se a transmissão do Host cair sozinha (por exemplo, por erro de captura)
         runtime.spawn(watch_stream(shared.clone(), shutdown_rx.clone()));
+
+        // Clients de versões antigas (TCP): só recebem a recusa por versão
+        match legacy_listener {
+            Ok(legacy) => {
+                runtime.spawn(legacy_loop(legacy, shutdown_rx.clone()));
+            }
+            Err(erro) => events.warn(format!(
+                "Nao foi possivel abrir a porta TCP para avisar Clients antigos: {erro}"
+            )),
+        }
 
         // Aceita os Clients que chegarem
         runtime.spawn(accept_loop(listener, shutdown_rx, shared.clone()));
@@ -875,36 +898,80 @@ async fn watch_stream(shared: Shared, mut shutdown: watch::Receiver<bool>) {
 }
 
 /// Aceita Clients até a sala ser fechada.
-async fn accept_loop(listener: TcpListener, shutdown: watch::Receiver<bool>, shared: Shared) {
+async fn accept_loop(listener: Listener, shutdown: watch::Receiver<bool>, shared: Shared) {
     let mut stop = shutdown.clone();
 
     loop {
         tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok((stream, client_addr)) => {
-                    // Sem isso o TCP junta pacotes pequenos e atrasa as mensagens
-                    let _ = stream.set_nodelay(true);
-                    tokio::spawn(handle_client(
-                        stream,
-                        client_addr,
-                        shutdown.clone(),
-                        shared.clone(),
-                    ));
+            incoming = listener.accept() => match incoming {
+                Some(incoming) => {
+                    let shutdown = shutdown.clone();
+                    let shared = shared.clone();
+                    // O handshake do QUIC roda separado: um Client lento não segura os outros
+                    tokio::spawn(async move {
+                        let client_addr = incoming.remote_address();
+                        match incoming.establish().await {
+                            Ok(link) => handle_client(link, client_addr, shutdown, shared).await,
+                            Err(erro) => shared.events.warn(format!(
+                                "Falha ao aceitar uma conexao de {client_addr}: {erro}"
+                            )),
+                        }
+                    });
                 }
-                Err(erro) => {
-                    shared.events.warn(format!("Falha ao aceitar uma conexao: {erro}"));
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
+                None => break,
             },
 
             _ = stop.changed() => break,
         }
     }
+
+    listener.stop_accepting();
+}
+
+/// Clients antigos (TCP, protocolo anterior ao v14): lê o Hello e responde que a versão é
+/// incompatível. Eles mostram o aviso no idioma deles; quem tem atualização automática é avisado.
+/// Um Client novo só chega aqui para conferir por que o QUIC falhou: recebe REJECT_USE_QUIC.
+async fn legacy_loop(listener: TcpListener, mut shutdown: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    tokio::spawn(refuse_legacy(stream));
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            },
+            _ = shutdown.changed() => break,
+        }
+    }
+}
+
+async fn refuse_legacy(mut stream: TcpStream) {
+    let Ok(Ok(Message::Hello {
+        protocol_version, ..
+    })) = timeout(LEGACY_HELLO_TIMEOUT, read_message(&mut stream)).await
+    else {
+        return;
+    };
+
+    let rejected = if protocol_version >= PROTOCOL_VERSION {
+        Message::Rejected {
+            reason: "conecte pelo QUIC (UDP)".to_string(),
+            code: REJECT_USE_QUIC.to_string(),
+        }
+    } else {
+        Message::Rejected {
+            reason: format!(
+                "versao do protocolo incompativel (host usa v{PROTOCOL_VERSION}): atualize o LANShare"
+            ),
+            code: REJECT_PROTOCOL_MISMATCH.to_string(),
+        }
+    };
+    let _ = write_message(&mut stream, &rejected).await;
 }
 
 /// Cuida de UM Client do começo ao fim.
 async fn handle_client(
-    mut stream: TcpStream,
+    mut stream: Link,
     addr: SocketAddr,
     shutdown: watch::Receiver<bool>,
     shared: Shared,
@@ -1103,7 +1170,7 @@ async fn handle_client(
 /// Espera o Hello, confere a senha (se houver), registra o Client
 /// e responde com Welcome ou Rejected.
 async fn handshake(
-    stream: &mut TcpStream,
+    stream: &mut Link,
     addr: SocketAddr,
     shared: &Shared,
     out_tx: UnboundedSender<Message>,
@@ -1180,7 +1247,7 @@ async fn handshake(
 /// Se a sala tem senha, pede ao Client (até MAX_PASSWORD_ATTEMPTS vezes).
 /// Devolve true se pode entrar; false se foi recusado (a recusa já foi enviada).
 async fn check_password(
-    stream: &mut TcpStream,
+    stream: &mut Link,
     addr: SocketAddr,
     shared: &Shared,
     name: &str,
@@ -1245,7 +1312,7 @@ async fn check_password(
 /// Responde "recusado" ao Client e avisa por evento.
 /// `reason` vai em português (Clients antigos mostram ele); `code` deixa o Client traduzir.
 async fn refuse(
-    stream: &mut TcpStream,
+    stream: &mut Link,
     addr: SocketAddr,
     shared: &Shared,
     name: &str,

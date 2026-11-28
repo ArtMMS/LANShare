@@ -15,6 +15,10 @@
 //! v13: cada transmissão tem um tipo (`StreamKind`: tela ou câmera) e cada pessoa pode ter as
 //! duas ao mesmo tempo. A câmera tem duas versões (`StreamQuality`): a pequena (720p, para os
 //! quadrados da sala, em porta própria: `tile_port`) e a cheia (para quem abre ela grande).
+//!
+//! v14: as conexões são QUIC (UDP, criptografadas com TLS 1.3) em vez de TCP. O formato acima vai
+//! no stream confiável de cada conexão; as portas (`port`, `tile_port`, DEFAULT_PORT) são UDP.
+//! O Host ainda escuta TCP na DEFAULT_PORT só para responder "versão incompatível" a Clients antigos.
 
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
@@ -26,7 +30,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Aumente sempre que o formato das mensagens mudar de forma incompatível.
-pub const PROTOCOL_VERSION: u16 = 13;
+pub const PROTOCOL_VERSION: u16 = 14;
 pub const DEFAULT_PORT: u16 = 47800;
 
 /// De quanto em quanto tempo enviamos um Ping.
@@ -49,6 +53,8 @@ pub const REJECT_WRONG_PASSWORD: &str = "wrong_password";
 pub const REJECT_PASSWORD_TIMEOUT: &str = "password_timeout";
 /// Conexão de transmissão: o ingresso não existe, já foi usado ou venceu.
 pub const REJECT_INVALID_TICKET: &str = "invalid_ticket";
+/// Porta TCP do Host (v14+): este Client é novo, mas o QUIC (UDP) não chegou até o Host.
+pub const REJECT_USE_QUIC: &str = "use_quic";
 
 /// Motivos de um WatchDenied (campo `code`).
 /// A pessoa não está transmitindo (parou, ou nunca começou).
@@ -263,7 +269,7 @@ pub enum Message {
     // ───────────── Transmissões (sala) ─────────────
 
     /// Client -> Host: comecei a transmitir (`kind`); quem tiver ingresso me assiste nesta
-    /// porta TCP. A câmera também abre a porta da versão pequena (`tile_port`).
+    /// porta (UDP). A câmera também abre a porta da versão pequena (`tile_port`).
     StreamAnnounce {
         kind: StreamKind,
         port: u16,

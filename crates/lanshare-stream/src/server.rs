@@ -1,4 +1,4 @@
-//! Servidor de transmissão: quem transmite abre uma porta TCP e quem tem ingresso assiste por ela.
+//! Servidor de transmissão: quem transmite abre uma porta (QUIC/UDP) e quem tem ingresso assiste por ela.
 //!
 //! 1. O Host avisa quem vai chegar: `allow_viewer(id, ingresso)`.
 //! 2. O espectador conecta e manda WatchHello com o ingresso (vale uma vez, por WATCH_TICKET_TTL).
@@ -16,14 +16,13 @@ use lanshare_core::protocol::{
     read_message, ticket_looks_valid, write_message, AudioFrame, Message, VideoFrame,
     PROTOCOL_VERSION, REJECT_INVALID_TICKET, REJECT_PROTOCOL_MISMATCH, WATCH_TICKET_TTL,
 };
-use lanshare_net::run_connection;
+use lanshare_net::{run_connection, Link, Listener};
 use std::collections::HashMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
@@ -129,12 +128,9 @@ impl StreamServer {
     /// Abre a porta (escolhida pelo Windows) e começa a aceitar espectadores.
     /// `runtime`: o runtime do tokio de quem transmite (Host ou Client).
     pub fn start(runtime: &Handle, events: StreamEvents) -> io::Result<Self> {
-        let std_listener = std::net::TcpListener::bind(("0.0.0.0", 0))?;
-        std_listener.set_nonblocking(true)?;
-        let port = std_listener.local_addr()?.port();
-
         let _guard = runtime.enter();
-        let listener = TcpListener::from_std(std_listener)?;
+        let listener = Listener::bind((Ipv4Addr::UNSPECIFIED, 0).into())?;
+        let port = listener.local_addr()?.port();
 
         let (shutdown, shutdown_rx) = watch::channel(false);
         let inner = Arc::new(Inner {
@@ -154,7 +150,7 @@ impl StreamServer {
         Ok(Self { inner, port })
     }
 
-    /// Porta TCP onde os espectadores conectam (vai no StreamAnnounce).
+    /// Porta (UDP) onde os espectadores conectam (vai no StreamAnnounce).
     pub fn port(&self) -> u16 {
         self.port
     }
@@ -281,28 +277,34 @@ impl StreamSink for StreamServer {
 }
 
 /// Aceita espectadores até o servidor parar.
-async fn accept_loop(listener: TcpListener, inner: Arc<Inner>, mut shutdown: watch::Receiver<bool>) {
+async fn accept_loop(listener: Listener, inner: Arc<Inner>, mut shutdown: watch::Receiver<bool>) {
     loop {
         tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok((stream, addr)) => {
-                    tokio::spawn(handle_viewer(stream, addr, inner.clone()));
+            incoming = listener.accept() => match incoming {
+                Some(incoming) => {
+                    let inner = inner.clone();
+                    tokio::spawn(async move {
+                        let addr = incoming.remote_address();
+                        match incoming.establish().await {
+                            Ok(link) => handle_viewer(link, addr, inner).await,
+                            Err(erro) => inner
+                                .events
+                                .debug(format!("falha ao aceitar um espectador ({addr}): {erro}")),
+                        }
+                    });
                 }
-                Err(erro) => {
-                    inner.events.debug(format!("falha ao aceitar um espectador: {erro}"));
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
+                None => break,
             },
             _ = shutdown.changed() => break,
         }
     }
+
+    // Quem já assiste continua até o StreamStopped; ninguém novo entra
+    listener.stop_accepting();
 }
 
 /// Cuida de UM espectador: confere o ingresso e mantém a conexão até ela acabar.
-async fn handle_viewer(mut stream: TcpStream, addr: SocketAddr, inner: Arc<Inner>) {
-    // Sem isso o TCP junta pacotes pequenos e atrasa o vídeo
-    let _ = stream.set_nodelay(true);
-
+async fn handle_viewer(mut stream: Link, addr: SocketAddr, inner: Arc<Inner>) {
     let Ok(Ok(Message::WatchHello { protocol_version, ticket })) =
         timeout(HANDSHAKE_TIMEOUT, read_message(&mut stream)).await
     else {
@@ -338,7 +340,7 @@ async fn handle_viewer(mut stream: TcpStream, addr: SocketAddr, inner: Arc<Inner
     inner.events.debug(format!("espectador #{viewer_id} saiu: {reason}"));
 }
 
-async fn refuse(stream: &mut TcpStream, reason: &str, code: &str) -> io::Result<()> {
+async fn refuse(stream: &mut Link, reason: &str, code: &str) -> io::Result<()> {
     write_message(
         stream,
         &Message::Rejected {
@@ -353,14 +355,15 @@ async fn refuse(stream: &mut TcpStream, reason: &str, code: &str) -> io::Result<
 mod tests {
     use super::*;
     use lanshare_core::protocol::new_watch_ticket;
+    use lanshare_net::connect as quic_connect;
 
     fn new_server(runtime: &tokio::runtime::Runtime) -> StreamServer {
         StreamServer::start(runtime.handle(), StreamEvents::new(|_| {})).unwrap()
     }
 
     /// Conecta como espectador e devolve a resposta ao WatchHello.
-    async fn connect(port: u16, ticket: &str) -> (TcpStream, Message) {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    async fn connect(port: u16, ticket: &str) -> (Link, Message) {
+        let mut stream = quic_connect((Ipv4Addr::LOCALHOST, port).into()).await.unwrap();
         let hello = Message::WatchHello {
             protocol_version: PROTOCOL_VERSION,
             ticket: ticket.to_string(),
@@ -371,7 +374,7 @@ mod tests {
     }
 
     /// Próxima mensagem que não seja Ping/Pong. None = a conexão acabou (Bye ou fechada).
-    async fn next_message(stream: &mut TcpStream) -> Option<Message> {
+    async fn next_message(stream: &mut Link) -> Option<Message> {
         loop {
             match read_message(stream).await {
                 Ok(Message::Ping { .. } | Message::Pong { .. }) => continue,
