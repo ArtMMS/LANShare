@@ -277,6 +277,7 @@ async fn handshake(
     let hello = Message::Hello {
         protocol_version: PROTOCOL_VERSION,
         device_name: username.to_string(),
+        resume_token: None,
     };
     write_message(stream, &hello).await?;
 

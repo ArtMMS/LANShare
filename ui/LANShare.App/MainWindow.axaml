@@ -272,6 +272,8 @@
                                     </Grid>
 
                                     <Button x:Name="RoomButton" Content="{l:Tr Host_OpenRoom}" HorizontalAlignment="Stretch" />
+                                    <Button x:Name="HostInviteButton" Content="{l:Tr Invite_Copy}"
+                                            HorizontalAlignment="Stretch" IsVisible="False" />
 
                                     <!-- Conexão IPv6 com a sala aberta: só o botão de copiar (o endereço não aparece na
                                          tela, para não vazar numa transmissão). A explicação aparece parando o mouse nele. -->
@@ -297,6 +299,8 @@
                         <DockPanel x:Name="ClientPanel" LastChildFill="True" IsVisible="False">
 
                             <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+                                <Button x:Name="ClientInviteButton" Content="{l:Tr Invite_Copy}"
+                                        HorizontalAlignment="Stretch" IsVisible="False" />
                                 <Button x:Name="ClientDisconnectButton" Content="{l:Tr Client_Disconnect}"
                                         HorizontalAlignment="Stretch" IsVisible="False" />
                                 <Button x:Name="ClientBackButton" Content="{l:Tr Common_BackHome}"

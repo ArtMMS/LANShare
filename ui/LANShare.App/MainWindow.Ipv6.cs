@@ -10,7 +10,7 @@ namespace LANShare.App;
 public partial class MainWindow
 {
     /// Ícone de aviso (Segoe MDL2 Assets "Warning").
-    private const string WarningGlyph = "";
+    private const string WarningGlyph = "\uE7BA";
 
     private Button _lanModeButton = null!, _ipv6ModeButton = null!;
     private StackPanel _ipv6Panel = null!;

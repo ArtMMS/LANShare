@@ -44,6 +44,7 @@ pub fn run() -> io::Result<()> {
         room_name: None,
         port: None, // a deste PC (padrão 47800)
         ipv6: true, // no terminal, aceita LAN e IPv6
+        resume_tokens: Vec::new(),
     })?;
 
     let (input_tx, input_rx) = mpsc::channel::<Input>();

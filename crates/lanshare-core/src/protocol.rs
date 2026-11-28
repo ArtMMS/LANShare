@@ -212,6 +212,27 @@ pub struct AudioFrame {
     pub data: Arc<Vec<u8>>,
 }
 
+/// Quem assume a sala se o Host cair (um por linha, na ordem da sucessão).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SuccessorInfo {
+    pub user_id: u64,
+    /// Onde a sala nova vai abrir: o IP dele (como o Host o enxerga) + a porta da sala.
+    pub address: String,
+}
+
+/// O que o próximo Host precisa para recriar a sala igual (só vai para o 1º da sucessão).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoomSecrets {
+    pub room_name: Option<String>,
+    pub password: Option<String>,
+    pub max_clients: Option<usize>,
+    pub port: u16,
+    pub ipv6: bool,
+    /// Os ingressos de volta de todos (inclusive o do Host atual): quem já estava na sala
+    /// entra na nova sem digitar a senha de novo.
+    pub resume_tokens: Vec<String>,
+}
+
 /// Um efeito sonoro (soundboard), já comprimido em Opus: 48 kHz, estéreo, pacotes de 20 ms.
 /// Client -> Host: `user_id` vai 0 (o Host troca pelo id real de quem tocou).
 /// Host -> Clients: `user_id` = quem tocou (0 = o próprio Host). Não passa pelo JSON.
@@ -253,9 +274,13 @@ pub enum Message {
     // ───────────── Conexão da sala ─────────────
 
     /// Client -> Host: primeira mensagem.
+    /// `resume_token`: quem já estava na sala (ou na sala anterior, antes de o Host mudar)
+    /// volta sem digitar a senha.
     Hello {
         protocol_version: u16,
         device_name: String,
+        #[serde(default)]
+        resume_token: Option<String>,
     },
 
     /// Host -> Client: esta sala tem senha; envie um Password.
@@ -305,6 +330,21 @@ pub enum Message {
 
     /// Host -> Clients: o avatar de alguém (id 0 = o Host). Vazio = sem avatar.
     UserAvatar { id: u64, png_base64: String },
+
+    // ───────────── Troca de Host ─────────────
+
+    /// Host -> Client: o seu ingresso de volta (vale nesta sala e na próxima, se o Host mudar).
+    ResumeToken { token: String },
+
+    /// Host -> Clients: quem assume a sala se o Host cair, em ordem (atualizado a cada entrada/saída).
+    RoomSuccession { order: Vec<SuccessorInfo> },
+
+    /// Host -> o 1º da sucessão: como recriar a sala.
+    SuccessorSecrets(RoomSecrets),
+
+    /// Host -> Clients: o Host passou a sala para `user_id`; todos vão para a sala nova
+    /// (o Host atual também, como usuário comum).
+    HostHandoff { user_id: u64 },
 
     // ───────────── Transmissões (sala) ─────────────
 
@@ -809,7 +849,26 @@ mod tests {
             Message::Hello {
                 protocol_version: PROTOCOL_VERSION,
                 device_name: "pc-de-teste".to_string(),
+                resume_token: Some(ticket.clone()),
             },
+            Message::ResumeToken {
+                token: ticket.clone(),
+            },
+            Message::RoomSuccession {
+                order: vec![SuccessorInfo {
+                    user_id: 2,
+                    address: "26.10.0.5:47800".to_string(),
+                }],
+            },
+            Message::SuccessorSecrets(RoomSecrets {
+                room_name: Some("Sala".to_string()),
+                password: Some("segredo".to_string()),
+                max_clients: None,
+                port: 47800,
+                ipv6: false,
+                resume_tokens: vec![ticket.clone()],
+            }),
+            Message::HostHandoff { user_id: 2 },
             Message::PasswordRequired {
                 attempts_left: Some(2),
             },

@@ -217,6 +217,23 @@ pub extern "C" fn lanshare_host_kick(id: u64) -> *mut c_char {
     }
 }
 
+/// Passa a sala para o Client `id`: ele abre uma sala igual e todos vão para lá.
+/// Retorna {"ok":true,"address":"ip:porta","token":".."}: depois de `lanshare_host_stop`, a interface
+/// inicia o Client e chama `lanshare_client_connect_resume(address, token)` para continuar na sala.
+#[no_mangle]
+pub extern "C" fn lanshare_host_transfer(id: u64) -> *mut c_char {
+    let host = lock_host();
+    match host.as_ref() {
+        None => reply_err(room_not_open()),
+        Some(engine) => match engine.transfer_host(id) {
+            Ok((address, token)) => to_c(
+                serde_json::json!({ "ok": true, "address": address, "token": token }).to_string(),
+            ),
+            Err(error) => reply_err(&error),
+        },
+    }
+}
+
 /// Define o avatar do Host (PNG em base64; vazio ou NULL = sem avatar) e avisa os Clients.
 #[no_mangle]
 pub extern "C" fn lanshare_host_set_avatar(png_base64: *const c_char) -> *mut c_char {
@@ -434,6 +451,29 @@ pub extern "C" fn lanshare_client_connect(address: *const c_char) -> *mut c_char
         return reply_err(tr("Endereço inválido.", "Invalid address.", "Dirección no válida."));
     };
     with_client(|engine| engine.connect(&address))
+}
+
+/// Entra numa sala por um link de convite. `addresses_json`: ["26.1.2.3:47800", "[2804::1]:47800", ...]
+/// (todos os endereços do Host; tenta primeiro os da mesma rede que este PC).
+/// Retorna {"ok":true} ou {"ok":false,"error":".."}.
+#[no_mangle]
+pub extern "C" fn lanshare_client_connect_invite(addresses_json: *const c_char) -> *mut c_char {
+    let addresses: Option<Vec<String>> =
+        read_c_string(addresses_json).and_then(|text| serde_json::from_str(&text).ok());
+    let Some(addresses) = addresses else {
+        return reply_err(tr("Convite inválido.", "Invalid invite.", "Invitación no válida."));
+    };
+    with_client(|engine| engine.connect_invite(addresses))
+}
+
+/// Entra na sala de um novo Host com o ingresso de volta (sem senha), tentando por alguns
+/// segundos enquanto a sala abre. Retorna {"ok":true} ou {"ok":false,"error":".."}.
+#[no_mangle]
+pub extern "C" fn lanshare_client_connect_resume(address: *const c_char, token: *const c_char) -> *mut c_char {
+    let (Some(address), Some(token)) = (read_c_string(address), read_c_string(token)) else {
+        return reply_err(tr("Endereço inválido.", "Invalid address.", "Dirección no válida."));
+    };
+    with_client(|engine| engine.connect_resume(&address, &token))
 }
 
 /// Responde ao evento "password_required" com a senha digitada.

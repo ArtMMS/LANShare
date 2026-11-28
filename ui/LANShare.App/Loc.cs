@@ -131,6 +131,35 @@ internal static class Loc
         ["Users_You"] = new[] { "{0} (você)", "{0} (you)", "{0} (tú)" },
         ["Users_Host"] = new[] { "{0} (host)", "{0} (host)", "{0} (host)" },
         ["Users_Kick"] = new[] { "Expulsar", "Kick", "Expulsar" },
+        ["Invite_Copy"] = new[] { "Copiar convite", "Copy invite", "Copiar invitación" },
+        ["Invite_Copied"] = new[] { "Convite copiado!", "Invite copied!", "¡Invitación copiada!" },
+        ["Invite_CopyHint"] = new[]
+        {
+            "Copia um link para entrar nesta sala (a senha não vai no link). Quem tem o LANShare clica no link ou cola ele no campo de IP.",
+            "Copies a link to join this room (the password is not in the link). People with LANShare click the link or paste it into the IP field.",
+            "Copia un enlace para entrar en esta sala (la contraseña no va en el enlace). Quien tiene LANShare hace clic en el enlace o lo pega en el campo de IP.",
+        },
+        ["Invite_Invalid"] = new[] { "Este convite não é válido.", "This invite is not valid.", "Esta invitación no es válida." },
+        ["Invite_LeaveFirst"] = new[]
+        {
+            "Você recebeu um convite: saia da sala atual para entrar nele.",
+            "You received an invite: leave the current room to join it.",
+            "Recibiste una invitación: sal de la sala actual para entrar.",
+        },
+        ["Invite_Joining"] = new[] { "Entrando na sala de {0}...", "Joining {0}'s room...", "Entrando en la sala de {0}..." },
+        ["Invite_NoAddress"] = new[]
+        {
+            "Não há endereço para o convite (o PC não tem rede?).",
+            "There is no address for the invite (no network on this PC?).",
+            "No hay dirección para la invitación (¿el PC no tiene red?).",
+        },
+        ["Users_MakeHost"] = new[] { "Passar o Host", "Make Host", "Pasar el Host" },
+        ["Users_Menu"] = new[] { "Opções", "Options", "Opciones" },
+        ["Host_TransferError"] = new[] { "Não foi possível passar o Host.", "Could not hand over the Host.", "No se pudo pasar el Host." },
+        ["Host_HandoffNotice"] = new[] { "{0} agora é o Host. Entrando na sala dele...", "{0} is now the Host. Joining their room...", "{0} ahora es el Host. Entrando en su sala..." },
+        ["Host_LostNotice"] = new[] { "O Host caiu. Tentando voltar...", "The Host dropped. Trying to reconnect...", "El Host se cayó. Intentando volver..." },
+        ["Host_ChangedNotice"] = new[] { "Entrando na sala do novo Host...", "Joining the new Host's room...", "Entrando en la sala del nuevo Host..." },
+        ["Host_YouAreHost"] = new[] { "Você agora é o Host da sala.", "You are now the room's Host.", "Ahora eres el Host de la sala." },
 
         // ── Transmissão ──
         ["Stream_Start"] = new[] { "Iniciar transmissão", "Start stream", "Iniciar transmisión" },

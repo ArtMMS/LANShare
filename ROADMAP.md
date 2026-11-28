@@ -232,15 +232,15 @@ Internet Safety
    - If the limit is reached, there will be needed to create another room
 - [x] Warning when opening a room reachable from the internet
 - [x] Keep the kick limit (blocked after 3 kicks) working with IPv6 addresses
-- [ ] Make possible to make the host make another use the host insted of him.
-   - [ ] If he close abrupaptly the room, it will choose the user above to be the new host automatically
+- [x] Make possible to make the host make another use the host insted of him.
+   - [x] If he close abrupaptly the room, it will choose the user above to be the new host automatically
 
 - [ ] Invite Links [ 2/5 ]
-   - [ ] Register the `lanshare://` protocol on Windows (current user, no admin needed)
-   - [ ] Single instance: if LANShare is already open, send the link to the running app
-   - [ ] "Copy invite link" button in UI for everyone in the room
+   - [x] Register the `lanshare://` protocol on Windows (current user, no admin needed)
+   - [x] Single instance: if LANShare is already open, send the link to the running app
+   - [x] "Copy invite link" button in UI for everyone in the room
    - [ ] Web redirect page (lanshareapp.com/join) that opens the app or offers the download [ https://lanshareapp.com/ ]
-   - [ ] Ask for the password when the room is protected (never put the password in the link)
+   - [x] Ask for the password when the room is protected (never put the password in the link)
 
 ---
 

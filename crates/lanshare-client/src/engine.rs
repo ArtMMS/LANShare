@@ -9,20 +9,27 @@
 //!
 //! v2.1: as conexões são QUIC (UDP, criptografadas). Se o Host não responde no QUIC, o Client
 //! confere pela porta TCP se ele é de uma versão antiga ou se o UDP está bloqueado.
+//!
+//! Troca de Host: o Host manda a cada um o ingresso de volta e a ordem da sucessão.
+//! - O Host passou a sala (HostHandoff): todos vão para a sala nova sozinhos.
+//! - O Host caiu (sem Bye): tenta voltar ao mesmo Host por alguns segundos (pode ter sido a
+//!   minha internet); se não der, o 1º da sucessão vira Host ("become_host") e os outros
+//!   entram na sala dele, sem digitar a senha.
 
 use crate::discovery;
 use crate::normalize_address;
 use crate::streaming::{OwnCamera, OwnStream};
 use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
-    read_message, write_message, Message, SfxFrame, StreamKind, StreamQuality, UserInfo,
+    read_message, write_message, Message, RoomSecrets, SfxFrame, StreamKind, StreamQuality,
+    SuccessorInfo, UserInfo,
     MAX_AVATAR_LEN, PROTOCOL_VERSION,
     REJECT_BANNED, REJECT_PASSWORD_LOCKED, REJECT_PASSWORD_TIMEOUT, REJECT_PROTOCOL_MISMATCH,
     REJECT_ROOM_FULL, REJECT_USE_QUIC, REJECT_WRONG_PASSWORD,
 };
 use lanshare_core::settings;
 use lanshare_core::sfx::{self, SfxCooldown, SfxInbox};
-use lanshare_net::{run_connection, ConnectionEvent, Link};
+use lanshare_net::{run_connection, ConnectionEvent, DisconnectReason, Link};
 use lanshare_stream::{CameraSettings, CaptureTarget, PreviewSlot, StreamSettings};
 use lanshare_viewer::audio_player::{AudioOutputSetting, AudioVolume};
 use lanshare_viewer::{EventTx, TileRequester, TileWatcher, Watcher};
@@ -32,13 +39,22 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self as std_mpsc, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Host caiu: por quanto tempo tenta voltar ao mesmo Host antes de ir para o próximo.
+const REJOIN_WINDOW: Duration = Duration::from_secs(4);
+
+/// Indo para a sala de outro Host: por quanto tempo tenta (ele precisa de um tempo para abrir).
+const MIGRATE_WINDOW: Duration = Duration::from_secs(25);
+
+/// Pausa entre as tentativas de entrar na sala nova.
+const RETRY_DELAY: Duration = Duration::from_millis(1500);
 
 /// Tempo para conferir, por TCP, por que o Host não respondeu no QUIC.
 const LEGACY_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -69,7 +85,7 @@ pub struct ClientEngine {
     session: Arc<Mutex<Option<Session>>>,
     scanning: Arc<AtomicBool>,
     /// O meu avatar (PNG em base64), enviado ao entrar numa sala. None = sem avatar.
-    avatar: Mutex<Option<String>>,
+    avatar: Arc<Mutex<Option<String>>>,
     /// Por onde sai o som das transmissões (escolhido nas Configurações).
     audio_output: AudioOutputSetting,
     /// Volume do som das transmissões (o botão sobre o vídeo).
@@ -123,7 +139,7 @@ impl ClientEngine {
             event_rx: Mutex::new(event_rx),
             session,
             scanning: Arc::new(AtomicBool::new(false)),
-            avatar: Mutex::new(None),
+            avatar: Arc::new(Mutex::new(None)),
             audio_output,
             audio_volume,
             sfx_inbox: SfxInbox::default(),
@@ -255,6 +271,39 @@ impl ClientEngine {
 
     /// Conecta numa sala ("192.168.0.10" ou "192.168.0.10:47800"). O andamento vem por eventos.
     pub fn connect(&self, address: &str) -> Result<(), String> {
+        self.connect_with(address, None, Vec::new())
+    }
+
+    /// Entra pela sala de um link de convite: o convite traz todos os endereços do Host
+    /// (LAN, Radmin, Hamachi, IPv6...). Tenta primeiro os da mesma rede que este PC e,
+    /// se um não responder, passa para o próximo.
+    pub fn connect_invite(&self, addresses: Vec<String>) -> Result<(), String> {
+        let mut ordered = invite_order(addresses);
+        if ordered.is_empty() {
+            return Err(tr(
+                "O convite não tem nenhum endereço.",
+                "The invite has no address.",
+                "La invitación no tiene ninguna dirección.",
+            )
+            .to_string());
+        }
+        let first = ordered.remove(0);
+        self.connect_with(&first, None, ordered)
+    }
+
+    /// Entra na sala de outro Host com o ingresso de volta (sem senha), tentando por alguns
+    /// segundos enquanto a sala abre. Usado pelo Host que acabou de passar a sala para alguém.
+    pub fn connect_resume(&self, address: &str, token: &str) -> Result<(), String> {
+        self.connect_with(address, Some(token.to_string()), Vec::new())
+    }
+
+    /// `alternatives`: outros endereços da mesma sala, tentados em ordem se este não responder.
+    fn connect_with(
+        &self,
+        address: &str,
+        token: Option<String>,
+        alternatives: Vec<String>,
+    ) -> Result<(), String> {
         let address = address.trim();
         if address.is_empty() {
             return Err(tr(
@@ -271,10 +320,7 @@ impl ClientEngine {
         let (outgoing_tx, outgoing_rx) = mpsc::unbounded_channel::<Message>();
 
         // O avatar sai logo depois que o Host aceitar (a caixa de saída só é lida após o handshake)
-        let avatar = self.avatar.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(png_base64) = avatar {
-            let _ = outgoing_tx.send(Message::Avatar { png_base64 });
-        }
+        queue_avatar(&self.avatar, &outgoing_tx);
 
         {
             let mut session = self.lock_session();
@@ -305,33 +351,109 @@ impl ClientEngine {
         let tiles = self.tiles.clone();
         let own_stream = self.own_stream.clone();
         let own_camera = self.own_camera.clone();
+        let avatar = self.avatar.clone();
 
         self.runtime.spawn(async move {
-            let end = run_session(
-                address,
-                username,
-                shutdown_rx,
-                password_rx,
-                outgoing_rx,
-                events.clone(),
-                sfx_inbox,
-                watcher.clone(),
-                tiles.clone(),
-                own_stream.clone(),
-                own_camera.clone(),
-            )
-            .await;
+            let mut shutdown = shutdown_rx;
+            let mut password_rx = password_rx;
+            let mut outgoing_rx = Some(outgoing_rx);
 
-            // Fora da sala: para de assistir, de transmitir e a câmera (parar espera as threads)
-            watcher.stop();
-            for user_id in tiles.users() {
-                tiles.remove(user_id);
-            }
-            let _ = tokio::task::spawn_blocking(move || {
-                own_stream.stop();
-                own_camera.stop();
-            })
-            .await;
+            // Com ingresso (sala de outro Host abrindo agora): tenta por um tempo
+            let resuming = token.is_some();
+            let mut attempt = Attempt {
+                until: resuming.then(|| Instant::now() + MIGRATE_WINDOW),
+                address,
+                token,
+                migrating: resuming,
+            };
+            // O Host caiu: se não der para voltar a ele, vai para o próximo da sucessão
+            let mut fallback: Option<Migration> = None;
+            // Convite: os outros endereços da sala, se este não responder
+            let mut alternatives: std::collections::VecDeque<String> = alternatives
+                .iter()
+                .map(|a| normalize_address(a))
+                .collect();
+
+            let end = loop {
+                let outgoing = outgoing_rx
+                    .take()
+                    .unwrap_or_else(|| new_outgoing(&session_slot, &avatar));
+
+                let end = run_session(
+                    attempt.address.clone(),
+                    username.clone(),
+                    attempt.token.clone(),
+                    shutdown.clone(),
+                    &mut password_rx,
+                    outgoing,
+                    events.clone(),
+                    sfx_inbox.clone(),
+                    watcher.clone(),
+                    tiles.clone(),
+                    own_stream.clone(),
+                    own_camera.clone(),
+                )
+                .await;
+
+                // Fora da sala: para de assistir, de transmitir e a câmera (parar espera as threads)
+                leave_room(&watcher, &tiles, &own_stream, &own_camera).await;
+
+                let next = match end {
+                    // A troca de Host: decide para onde ir
+                    SessionEnd::Moved(migration) => match migration.handoff_to {
+                        Some(new_host) => go_to_successor(migration, new_host, &events),
+                        None => {
+                            // O Host caiu: primeiro tenta voltar a ele (pode ter sido a minha internet)
+                            send(&events, json!({ "type": "host_lost" }));
+                            let back = Attempt {
+                                address: migration.address.clone(),
+                                token: migration.token.clone(),
+                                until: Some(Instant::now() + REJOIN_WINDOW),
+                                migrating: true,
+                            };
+                            fallback = Some(migration);
+                            Next::Try(back)
+                        }
+                    },
+
+                    // Ainda dentro do tempo: tenta de novo daqui a pouco
+                    SessionEnd::Failed(error) => match attempt.until {
+                        Some(until) if Instant::now() < until => {
+                            tokio::select! {
+                                _ = tokio::time::sleep(RETRY_DELAY) => Next::Try(attempt.clone()),
+                                _ = shutdown.changed() => Next::Finish(SessionEnd::Cancelled),
+                            }
+                        }
+                        // Não deu para voltar ao Host antigo: vai para o próximo da sucessão
+                        _ => match fallback.take() {
+                            Some(migration) => match migration.order.first().map(|s| s.user_id) {
+                                Some(first) => go_to_successor(migration, first, &events),
+                                None => Next::Finish(SessionEnd::Failed(error)),
+                            },
+                            None if attempt.migrating => {
+                                Next::Finish(SessionEnd::Failed(migration_failed_text(&error)))
+                            }
+                            // Convite: este endereço não respondeu, tenta o próximo
+                            None => match alternatives.pop_front() {
+                                Some(address) => Next::Try(Attempt {
+                                    address,
+                                    token: None,
+                                    until: None,
+                                    migrating: false,
+                                }),
+                                None => Next::Finish(SessionEnd::Failed(error)),
+                            },
+                        },
+                    },
+
+                    other => Next::Finish(other),
+                };
+
+                match next {
+                    Next::Try(next_attempt) => attempt = next_attempt,
+                    Next::Finish(end) => break end,
+                }
+            };
 
             // Libera a sessão ANTES de avisar: quem recebe o aviso já pode conectar de novo
             *session_slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -525,6 +647,175 @@ impl ClientEngine {
     }
 }
 
+/// Ordena os endereços de um convite: primeiro os da mesma rede que este PC (mais octetos
+/// iguais a algum IPv4 daqui: LAN, Radmin 26.x, Hamachi 25.x); o IPv6 vem antes dos que não
+/// combinam se este PC tiver IPv6 público, e por último se não tiver.
+fn invite_order(addresses: Vec<String>) -> Vec<String> {
+    let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
+    let local_v4: Vec<[u8; 4]> = interfaces
+        .iter()
+        .filter(|i| !i.is_loopback())
+        .filter_map(|i| match i.ip() {
+            IpAddr::V4(v4) => Some(v4.octets()),
+            IpAddr::V6(_) => None,
+        })
+        .collect();
+    let has_public_v6 = interfaces.iter().any(|i| match i.ip() {
+        IpAddr::V6(v6) => v6.segments()[0] & 0xe000 == 0x2000,
+        IpAddr::V4(_) => false,
+    });
+
+    let score = |address: &String| -> i32 {
+        match normalize_address(address).parse::<SocketAddr>().map(|a| a.ip()) {
+            Ok(IpAddr::V4(v4)) => {
+                let octets = v4.octets();
+                local_v4
+                    .iter()
+                    .map(|local| local.iter().zip(octets.iter()).take_while(|(a, b)| a == b).count() as i32)
+                    .max()
+                    .unwrap_or(0)
+                    * 10
+            }
+            Ok(IpAddr::V6(_)) if has_public_v6 => 5,
+            Ok(IpAddr::V6(_)) => -10,
+            Err(_) => 0, // nome de PC: no meio
+        }
+    };
+
+    let mut unique: Vec<String> = Vec::new();
+    for address in addresses {
+        let address = address.trim().to_string();
+        if !address.is_empty() && !unique.contains(&address) {
+            unique.push(address);
+        }
+    }
+    // Ordenação estável: empatados ficam na ordem do convite (a que o Host escolheu)
+    unique.sort_by_key(|a| -score(a));
+    unique
+}
+
+/// Uma tentativa de entrar numa sala.
+#[derive(Clone)]
+struct Attempt {
+    address: String,
+    /// Ingresso de volta (entra sem senha).
+    token: Option<String>,
+    /// Até quando tentar de novo se falhar (None = uma vez só).
+    until: Option<Instant>,
+    /// Faz parte de uma troca de Host (a mensagem de erro final diz isso).
+    migrating: bool,
+}
+
+/// O que fazer depois que uma sessão acabou.
+enum Next {
+    Try(Attempt),
+    Finish(SessionEnd),
+}
+
+/// O que a sala avisou sobre a troca de Host, para decidir o que fazer quando ela acabar.
+#[derive(Default)]
+struct MigrationNotes {
+    token: Option<String>,
+    order: Vec<SuccessorInfo>,
+    secrets: Option<RoomSecrets>,
+    handoff_to: Option<u64>,
+    kicked: bool,
+}
+
+/// A sala acabou e o Host mudou (ou caiu).
+struct Migration {
+    /// Endereço do Host antigo.
+    address: String,
+    token: Option<String>,
+    my_id: u64,
+    order: Vec<SuccessorInfo>,
+    secrets: Option<RoomSecrets>,
+    /// Troca manual: quem é o Host novo. None = o Host caiu.
+    handoff_to: Option<u64>,
+}
+
+/// Vai para a sala de `new_host`. Se for eu: a interface vira Host ("become_host").
+fn go_to_successor(migration: Migration, new_host: u64, events: &EventTx) -> Next {
+    if new_host == migration.my_id {
+        return match migration.secrets {
+            Some(secrets) => Next::Finish(SessionEnd::BecomeHost(secrets)),
+            None => Next::Finish(SessionEnd::Failed(migration_failed_text(tr(
+                "faltaram os dados da sala",
+                "the room details were missing",
+                "faltaron los datos de la sala",
+            )))),
+        };
+    }
+
+    let Some(address) = migration
+        .order
+        .iter()
+        .find(|s| s.user_id == new_host)
+        .map(|s| s.address.clone())
+    else {
+        return Next::Finish(SessionEnd::Failed(migration_failed_text(tr(
+            "o endereço do novo Host é desconhecido",
+            "the new Host's address is unknown",
+            "la dirección del nuevo Host es desconocida",
+        ))));
+    };
+
+    send(events, json!({ "type": "host_changed", "user_id": new_host }));
+    Next::Try(Attempt {
+        address,
+        token: migration.token,
+        until: Some(Instant::now() + MIGRATE_WINDOW),
+        migrating: true,
+    })
+}
+
+fn migration_failed_text(error: &str) -> String {
+    format!(
+        "{} ({error})",
+        tr(
+            "Não foi possível entrar na sala do novo Host",
+            "Could not join the new Host's room",
+            "No se pudo entrar en la sala del nuevo Host"
+        )
+    )
+}
+
+/// Põe o meu avatar na caixa de saída (ele sai logo depois de o Host aceitar).
+fn queue_avatar(avatar: &Arc<Mutex<Option<String>>>, outgoing: &mpsc::UnboundedSender<Message>) {
+    let avatar = avatar.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(png_base64) = avatar {
+        let _ = outgoing.send(Message::Avatar { png_base64 });
+    }
+}
+
+/// Uma caixa de saída nova para a próxima sala (a anterior acabou com a sessão).
+fn new_outgoing(
+    session: &Arc<Mutex<Option<Session>>>,
+    avatar: &Arc<Mutex<Option<String>>>,
+) -> mpsc::UnboundedReceiver<Message> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    queue_avatar(avatar, &tx);
+    if let Some(session) = session.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        session.outgoing_tx = tx;
+    }
+    rx
+}
+
+/// Fora da sala: para de assistir, de transmitir e a câmera (parar espera as threads).
+async fn leave_room(watcher: &Watcher, tiles: &TileWatcher, own_stream: &OwnStream, own_camera: &OwnCamera) {
+    watcher.stop();
+    for user_id in tiles.users() {
+        tiles.remove(user_id);
+    }
+    let own_stream = own_stream.clone();
+    let own_camera = own_camera.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        own_stream.stop();
+        own_camera.stop();
+    })
+    .await;
+}
+
 /// Pede ao Host a versão pequena (720p) da câmera de alguém, pela conexão da sala ativa.
 /// O ingresso chega depois no WatchGranted (por isso devolve None).
 fn tile_requester(session: Arc<Mutex<Option<Session>>>) -> TileRequester {
@@ -582,6 +873,10 @@ enum SessionEnd {
     Failed(String),
     Rejected(String),
     Ended { reason: String, local: bool },
+    /// O Host mudou ou caiu (tratado no laço de `connect_with`, nunca vira evento direto).
+    Moved(Migration),
+    /// Eu sou o novo Host: a interface fecha o Client e abre a sala com estes dados.
+    BecomeHost(RoomSecrets),
 }
 
 impl SessionEnd {
@@ -598,6 +893,22 @@ impl SessionEnd {
                 "type": "disconnected",
                 "reason": reason,
                 "local": local,
+            }),
+            Self::Moved(_) => json!({
+                "type": "disconnected",
+                "reason": tr("O Host saiu.", "The Host left.", "El Host salió."),
+                "local": false,
+            }),
+            Self::BecomeHost(room) => json!({
+                "type": "become_host",
+                "room": {
+                    "room_name": room.room_name,
+                    "password": room.password,
+                    "max_clients": room.max_clients,
+                    "port": room.port,
+                    "ipv6": room.ipv6,
+                    "resume_tokens": room.resume_tokens,
+                },
             }),
         }
     }
@@ -650,8 +961,9 @@ fn rejection_text(code: &str, reason: String) -> String {
 async fn run_session(
     address: String,
     username: String,
+    resume_token: Option<String>,
     mut shutdown: watch::Receiver<bool>,
-    mut password_rx: mpsc::UnboundedReceiver<String>,
+    password_rx: &mut mpsc::UnboundedReceiver<String>,
     outgoing_rx: mpsc::UnboundedReceiver<Message>,
     events: EventTx,
     sfx_inbox: SfxInbox,
@@ -728,8 +1040,9 @@ async fn run_session(
     let (client_id, display_name, users, host_name) = match handshake(
         &mut stream,
         &username,
+        resume_token,
         &mut shutdown,
-        &mut password_rx,
+        password_rx,
         &events,
     )
     .await
@@ -771,6 +1084,12 @@ async fn run_session(
     let cb_tiles = tiles.clone();
     let cb_stream = own_stream.clone();
     let cb_camera = own_camera.clone();
+    // O que a sala avisar sobre a troca de Host (lido quando a conexão acabar)
+    let notes = Arc::new(Mutex::new(MigrationNotes::default()));
+    let cb_notes = notes.clone();
+    let note = move |change: &dyn Fn(&mut MigrationNotes)| {
+        change(&mut cb_notes.lock().unwrap_or_else(|e| e.into_inner()));
+    };
 
     let reason = run_connection(stream, shutdown.clone(), outgoing_rx, move |event| match event {
         ConnectionEvent::Rtt(rtt) => send(
@@ -920,26 +1239,57 @@ async fn run_session(
                 cb_camera.revoke_viewer(viewer_id);
             }
 
+            // ── Troca de Host ──
+            Message::ResumeToken { token } => note(&|n| n.token = Some(token.clone())),
+            Message::RoomSuccession { order } => note(&|n| n.order = order.clone()),
+            Message::SuccessorSecrets(secrets) => note(&|n| n.secrets = Some(secrets.clone())),
+            Message::HostHandoff { user_id } => {
+                note(&|n| n.handoff_to = Some(user_id));
+                send(&cb_events, json!({ "type": "host_handoff", "user_id": user_id }));
+            }
+
             // O motivo que vem da rede está no idioma do Host: usa o texto no idioma deste app
-            Message::Kicked { .. } => send(
-                &cb_events,
-                json!({
-                    "type": "kicked",
-                    "reason": tr(
-                        "Você foi removido pelo Host.",
-                        "You were removed by the Host.",
-                        "El Host te ha expulsado de la sala.",
-                    ),
-                }),
-            ),
+            Message::Kicked { .. } => {
+                note(&|n| n.kicked = true);
+                send(
+                    &cb_events,
+                    json!({
+                        "type": "kicked",
+                        "reason": tr(
+                            "Você foi removido pelo Host.",
+                            "You were removed by the Host.",
+                            "El Host te ha expulsado de la sala.",
+                        ),
+                    }),
+                )
+            }
             _ => {}
         },
     })
     .await;
 
+    // O Host passou a sala, ou caiu sem avisar (sem Bye): a troca de Host decide para onde ir.
+    // Saí eu, fui expulso ou o Host fechou a sala normalmente: acabou.
+    let local = *shutdown.borrow();
+    let notes = std::mem::take(&mut *notes.lock().unwrap_or_else(|e| e.into_inner()));
+    let host_lost = matches!(
+        reason,
+        DisconnectReason::Timeout | DisconnectReason::ConnectionLost(_)
+    );
+    if !local && !notes.kicked && notes.token.is_some() && (notes.handoff_to.is_some() || host_lost) {
+        return SessionEnd::Moved(Migration {
+            address,
+            token: notes.token,
+            my_id: client_id,
+            order: notes.order,
+            secrets: notes.secrets,
+            handoff_to: notes.handoff_to,
+        });
+    }
+
     SessionEnd::Ended {
         reason: reason.to_string(),
-        local: *shutdown.borrow(),
+        local,
     }
 }
 
@@ -972,6 +1322,7 @@ async fn probe_failed_host(target: SocketAddr, username: &str) -> Option<String>
         let hello = Message::Hello {
             protocol_version: PROTOCOL_VERSION,
             device_name: username.to_string(),
+            resume_token: None,
         };
         write_message(&mut stream, &hello).await.ok()?;
         read_message(&mut stream).await.ok()
@@ -997,6 +1348,7 @@ async fn probe_failed_host(target: SocketAddr, username: &str) -> Option<String>
 async fn handshake(
     stream: &mut Link,
     username: &str,
+    resume_token: Option<String>,
     shutdown: &mut watch::Receiver<bool>,
     password_rx: &mut mpsc::UnboundedReceiver<String>,
     events: &EventTx,
@@ -1004,6 +1356,7 @@ async fn handshake(
     let hello = Message::Hello {
         protocol_version: PROTOCOL_VERSION,
         device_name: username.to_string(),
+        resume_token,
     };
     write_message(stream, &hello).await?;
 

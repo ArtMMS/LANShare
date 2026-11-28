@@ -138,7 +138,8 @@ public partial class MainWindow
         try
         {
             var exe = Environment.ProcessPath ?? throw new InvalidOperationException("ProcessPath");
-            Process.Start(new ProcessStartInfo(exe)
+            // O argumento faz o novo esperar este fechar (só pode haver um LANShare aberto)
+            Process.Start(new ProcessStartInfo(exe, Program.RestartedArgument)
             {
                 UseShellExecute = false,
                 WorkingDirectory = System.IO.Path.GetDirectoryName(exe)!,

@@ -136,6 +136,7 @@ public partial class MainWindow : Window
         _hostBackButton = Find<Button>("HostBackButton");
         _usersPanel = Find<StackPanel>("UsersPanel");
         InitPublicIpv6();
+        InitInvites();
 
         _clientStatusLabel = Find<TextBlock>("ClientStatusLabel");
         _roomsStatusText = Find<TextBlock>("RoomsStatusText");
@@ -550,30 +551,42 @@ public partial class MainWindow : Window
     {
         if (_roomOpen)
         {
-            NativeMethods.HostStop();
-            _roomOpen = false;
-            _streaming = false;
-            _ownStreamInfo = null;
-            _peerAvatars.Clear();
-            _sfxHighlights.Clear();
-            ResetWatch();
-            StopTimerIfIdle();
-            _usersPanel.Children.Clear();
-            HidePublicIpv6();
-            UpdateUi();
+            CloseRoom();
             ShowMode(Mode.Home); // fechar a sala já volta para o início
             return;
         }
 
+        OpenRoom(() => NativeMethods.HostStart(
+            _passwordBox.Text, null, _roomNameBox.Text, _preferences.HostUseIpv6));
+    }
+
+    /// Fecha a sala do Host (avisa todos com o Bye) e limpa a tela da sala.
+    private void CloseRoom()
+    {
+        NativeMethods.HostStop();
+        _roomOpen = false;
+        _streaming = false;
+        _ownStreamInfo = null;
+        _peerAvatars.Clear();
+        _sfxHighlights.Clear();
+        ResetWatch();
+        StopTimerIfIdle();
+        _usersPanel.Children.Clear();
+        HidePublicIpv6();
+        UpdateUi();
+    }
+
+    /// Abre a sala com `start` (o botão Abrir sala, ou a sala que veio de outro Host).
+    private bool OpenRoom(Func<(bool Ok, string? Error)> start)
+    {
         // Se o nome ainda está sendo editado, salva antes (o motor lê o nome ao abrir a sala)
         CommitName(_profileNameBox, _profileNameError);
 
-        var (ok, error) = NativeMethods.HostStart(
-            _passwordBox.Text, null, _roomNameBox.Text, _preferences.HostUseIpv6);
+        var (ok, error) = start();
         if (!ok)
         {
             _placeholderText.Text = error ?? Loc.T("Host_OpenError");
-            return;
+            return false;
         }
 
         _roomOpen = true;
@@ -587,6 +600,7 @@ public partial class MainWindow : Window
         UpdateUi();
         RefreshUsers(); // eu já apareço na grade da sala, antes de alguém entrar
         UpdateStage();
+        return true;
     }
 
     private void PollHostEvents()
@@ -607,6 +621,7 @@ public partial class MainWindow : Window
                     case "started":
                         _placeholderText.Text = Loc.T("Host_RoomOpenHint");
                         ShowPublicIpv6(e);
+                        RememberHostInvite(e);
                         changedUsers = true; // mostra o próprio Host na lista
                         break;
                     case "user_joined":
@@ -685,10 +700,7 @@ public partial class MainWindow : Window
             var name = user.GetProperty("name").GetString() ?? "?";
             _hostUserNames[id] = name;
 
-            var kick = new Button { Content = Loc.T("Users_Kick") };
-            kick.Click += (_, _) => NativeMethods.HostKick(id);
-
-            _usersPanel.Children.Add(BuildUserRow(PeerAvatar(id), name, id, kick));
+            _usersPanel.Children.Add(BuildUserRow(PeerAvatar(id), name, id, BuildUserMenu(id, name)));
             members.Add(new RoomMember(id, name, PeerAvatar(id)));
         }
 
@@ -703,6 +715,7 @@ public partial class MainWindow : Window
         _roomButton.Content = Loc.T(_roomOpen ? "Host_CloseRoom" : "Host_OpenRoom");
         _roomNameBox.IsEnabled = _passwordBox.IsEnabled = !_roomOpen;
         UpdateConnectionModeButtons();
+        UpdateInviteButtons();
 
         _hostBackButton.IsVisible = !_roomOpen; // com a sala aberta, "Fechar sala" já volta ao início
 
@@ -797,6 +810,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Um link de convite colado no campo de IP também funciona
+        if (InviteLink.LooksLikeInvite(typed))
+        {
+            HandleInvite(typed);
+            return;
+        }
+
         StartConnection(typed);
     }
 
@@ -813,13 +833,16 @@ public partial class MainWindow : Window
         StartConnection(room.Address);
     }
 
-    private void StartConnection(string address)
+    /// `token`: o ingresso de volta (entrar na sala de um novo Host sem senha).
+    private void StartConnection(string address, string? token = null)
     {
         // Se o nome ainda está sendo editado, salva antes (o motor lê o nome do settings.json ao conectar)
         CommitName(_profileNameBox, _profileNameError);
 
         _kickedReason = null;
-        var (ok, error) = NativeMethods.ClientConnect(address);
+        var (ok, error) = token is null
+            ? NativeMethods.ClientConnect(address)
+            : NativeMethods.ClientConnectResume(address, token);
         if (!ok)
         {
             _infoText.Text = error ?? Loc.T("Client_ConnectError");
@@ -875,7 +898,8 @@ public partial class MainWindow : Window
                         break;
 
                     case "connecting":
-                        _connectingText.Text = Loc.F("Client_ConnectingTo", e.GetProperty("address").GetString());
+                        _lastRoomAddress = e.GetProperty("address").GetString();
+                        _connectingText.Text = Loc.F("Client_ConnectingTo", _lastRoomAddress);
                         break;
 
                     case "password_required":
@@ -984,6 +1008,21 @@ public partial class MainWindow : Window
                     case "connect_failed":
                         EndClientSession(e.GetProperty("error").GetString() ?? Loc.T("Client_ConnectFailed"));
                         break;
+
+                    // ── Troca de Host ──
+                    case "host_handoff":
+                        Notify(Loc.F("Host_HandoffNotice", ClientUserName(e.GetProperty("user_id").GetUInt64())), JoinGlyph);
+                        break;
+                    case "host_lost":
+                        Notify(Loc.T("Host_LostNotice"), WarningGlyph);
+                        break;
+                    case "host_changed":
+                        _peerAvatars.Clear(); // os ids mudam na sala nova
+                        Notify(Loc.T("Host_ChangedNotice"), JoinGlyph);
+                        break;
+                    case "become_host":
+                        BecomeHost(e.GetProperty("room"));
+                        return; // o Client acabou: os próximos eventos são do Host
 
                     case "disconnected":
                         var local = e.TryGetProperty("local", out var l) && l.ValueKind == JsonValueKind.True;
@@ -1140,6 +1179,7 @@ public partial class MainWindow : Window
 
         _clientUsersHeader.IsVisible = _clientUsersPanel.IsVisible = connected;
         _clientDisconnectButton.IsVisible = connected;
+        UpdateInviteButtons();
         _clientBackButton.Content = Loc.T(idle ? "Common_BackHome" : "Client_LeaveAndBack");
 
         UpdateProfileState();

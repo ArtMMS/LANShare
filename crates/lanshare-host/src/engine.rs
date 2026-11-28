@@ -19,9 +19,10 @@ use crate::guard::{AddressGuard, MAX_PASSWORD_ATTEMPTS};
 use crate::kick::Kicker;
 use crate::registry::{ClientInfo, Registry};
 use crate::streams::{StreamDirectory, StreamSpot};
+use crate::succession::Succession;
 use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
-    new_watch_ticket, read_message, write_message, Message, SfxFrame, UserInfo,
+    new_watch_ticket, read_message, write_message, Message, RoomSecrets, SfxFrame, UserInfo,
     HOST_USER_ID, MAX_AVATAR_LEN, PROTOCOL_VERSION, REJECT_PASSWORD_TIMEOUT,
     REJECT_BANNED, REJECT_PASSWORD_LOCKED, REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL,
     REJECT_USE_QUIC, StreamKind,
@@ -85,6 +86,9 @@ pub struct HostConfig {
     /// true = conexão IPv6 (IPv4 e IPv6: dá para entrar direto pela internet);
     /// false = conexão via LAN (só IPv4: rede local, Radmin, Hamachi...).
     pub ipv6: bool,
+    /// Ingressos de quem estava na sala anterior (este Host assumiu depois que o outro caiu
+    /// ou passou a sala): eles entram sem digitar a senha.
+    pub resume_tokens: Vec<String>,
 }
 
 /// A transmissão do próprio Host: a captura/compressão e a porta onde os espectadores assistem.
@@ -126,9 +130,26 @@ struct Shared {
     watcher: Watcher,
     /// As câmeras dos Clients nos quadrados do Host (a versão de 720p de todas).
     tiles: TileWatcher,
+    /// Quem assume a sala se o Host cair (e os ingressos de volta).
+    succession: Succession,
 }
 
 impl Shared {
+    /// Manda a ordem da sucessão a todos, e ao 1º dela o que ele precisa para recriar a sala.
+    /// Chamado a cada entrada e saída (e na troca manual de Host).
+    fn publish_succession(&self) {
+        let plan = self.succession.plan(&self.registry.list());
+        self.registry.broadcast(
+            &Message::RoomSuccession {
+                order: plan.order,
+            },
+            None,
+        );
+        if let Some((first, secrets)) = plan.secrets {
+            self.registry.send_to(first, Message::SuccessorSecrets(secrets));
+        }
+    }
+
     fn lock_host_stream(&self) -> MutexGuard<'_, Option<HostStream>> {
         self.host_stream.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -372,6 +393,14 @@ impl HostEngine {
             .password
             .filter(|typed| !typed.trim().is_empty())
             .map(Arc::new);
+        let succession = Succession::new(RoomSecrets {
+            room_name: config.room_name.clone(),
+            password: password.as_deref().cloned(),
+            max_clients: config.max_clients,
+            port,
+            ipv6: config.ipv6,
+            resume_tokens: config.resume_tokens,
+        });
         let registry = Registry::new(config.max_clients);
         let kicker = Kicker::new();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -392,6 +421,7 @@ impl HostEngine {
             host_camera: Arc::new(Mutex::new(None)),
             watcher,
             tiles: TileWatcher::new(runtime.handle().clone()),
+            succession,
         };
 
         // Os ingressos das câmeras (720p) o próprio Host cria
@@ -542,6 +572,38 @@ impl HostEngine {
     /// None = já foi buscado, foi descartado ou veio inválido.
     pub fn take_sfx(&self, sfx_id: u64) -> Option<Vec<f32>> {
         self.sfx_inbox.take(sfx_id)
+    }
+
+    /// Passa a sala para `id`: ele abre uma sala nova igual a esta e todos vão para lá
+    /// (sem digitar a senha de novo). Devolve onde fica a sala nova e o ingresso do Host,
+    /// para a interface reconectar como usuário comum depois de fechar esta sala com `stop`.
+    pub fn transfer_host(&self, id: u64) -> Result<(String, String), String> {
+        if !self.registry.list().iter().any(|c| c.id == id) {
+            return Err(format!(
+                "{} #{id}.",
+                tr(
+                    "Não existe usuário com o id",
+                    "There is no user with id",
+                    "No existe ningún usuario con el id"
+                )
+            ));
+        }
+
+        // Ele vai para a frente da sucessão e recebe como recriar a sala; depois todos sabem
+        // da troca. Tudo pela mesma conexão de cada um, então chega nesta ordem
+        self.shared.succession.prefer(id);
+        let plan = self.shared.succession.plan(&self.registry.list());
+        let address = plan
+            .order
+            .iter()
+            .find(|s| s.user_id == id)
+            .map(|s| s.address.clone())
+            .ok_or_else(|| tr("Usuário não encontrado.", "User not found.", "Usuario no encontrado.").to_string())?;
+        self.shared.publish_succession();
+        self.registry
+            .broadcast(&Message::HostHandoff { user_id: id }, None);
+
+        Ok((address, self.shared.succession.host_token()))
     }
 
     /// Remove um Client: avisa ele, avisa os outros e encerra a conexão dele.
@@ -1109,7 +1171,14 @@ async fn handle_client(
     for (streamer, kind, spot) in shared.streams.all() {
         let _ = intro_tx.send(spot.message(streamer, kind));
     }
+    // ...e o ingresso de volta dele (se cair, ou se o Host mudar, ele volta sem senha)
+    let _ = intro_tx.send(Message::ResumeToken {
+        token: shared.succession.issue(id),
+    });
     drop(intro_tx);
+
+    // A sucessão mudou: quem entrou já aparece nela
+    shared.publish_succession();
 
     // Guardamos uma cópia para saber, no fim, se o Host inteiro está encerrando
     let shutdown_check = shutdown.clone();
@@ -1195,6 +1264,10 @@ async fn handle_client(
     .await;
 
     shared.registry.remove(id);
+    shared.succession.forget(id);
+    if !*shutdown.borrow() {
+        shared.publish_succession();
+    }
 
     // Se ele transmitia (tela e/ou câmera), acaba; se assistia alguém, perde o acesso
     shared.end_all_streams(id);
@@ -1241,6 +1314,7 @@ async fn handshake(
         Message::Hello {
             protocol_version,
             device_name,
+            resume_token,
         } => {
             if protocol_version != PROTOCOL_VERSION {
                 let motivo =
@@ -1269,8 +1343,13 @@ async fn handshake(
                 .await;
             }
 
+            // Quem já estava na sala (ou na anterior, antes de o Host mudar) volta sem senha
+            let resuming = resume_token
+                .as_deref()
+                .is_some_and(|token| shared.succession.accepts(token));
+
             // Senha primeiro: quem não passa nunca chega a ser registrado
-            if !check_password(stream, addr, shared, &device_name).await? {
+            if !resuming && !check_password(stream, addr, shared, &device_name).await? {
                 return Ok(None);
             }
 

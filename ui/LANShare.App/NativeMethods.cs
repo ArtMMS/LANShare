@@ -81,6 +81,15 @@ internal static class NativeMethods
     private static extern IntPtr lanshare_client_connect(IntPtr address);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr lanshare_client_connect_resume(IntPtr address, IntPtr token);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr lanshare_client_connect_invite(IntPtr addressesJson);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr lanshare_host_transfer(ulong id);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr lanshare_client_submit_password(IntPtr password);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -381,6 +390,37 @@ internal static class NativeMethods
 
     public static (bool Ok, string? Error) ClientConnect(string address) =>
         CallWithString(address, lanshare_client_connect);
+
+    /// Entra na sala de um novo Host com o ingresso de volta (sem senha; tenta por alguns segundos).
+    public static (bool Ok, string? Error) ClientConnectResume(string address, string token)
+    {
+        var addressPtr = Marshal.StringToCoTaskMemUTF8(address);
+        var tokenPtr = Marshal.StringToCoTaskMemUTF8(token);
+        try { return ParseReply(lanshare_client_connect_resume(addressPtr, tokenPtr)); }
+        finally
+        {
+            Marshal.FreeCoTaskMem(addressPtr);
+            Marshal.FreeCoTaskMem(tokenPtr);
+        }
+    }
+
+    /// Entra numa sala por convite: todos os endereços do Host (o motor tenta o da mesma rede primeiro).
+    public static (bool Ok, string? Error) ClientConnectInvite(IEnumerable<string> addresses) =>
+        CallWithString(JsonSerializer.Serialize(addresses), lanshare_client_connect_invite);
+
+    /// Abre a sala com a configuração já em JSON (a que veio no evento "become_host").
+    public static (bool Ok, string? Error) HostStartJson(string configJson) =>
+        CallWithString(configJson, lanshare_host_start);
+
+    /// Passa a sala para `id`. Devolve onde fica a sala nova e o ingresso para voltar a ela.
+    public static (bool Ok, string? Error, string? Address, string? Token) HostTransfer(ulong id)
+    {
+        using var doc = JsonDocument.Parse(TakeString(lanshare_host_transfer(id)) ?? "{}");
+        var root = doc.RootElement;
+        if (root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True)
+            return (true, null, root.GetProperty("address").GetString(), root.GetProperty("token").GetString());
+        return (false, root.TryGetProperty("error", out var e) ? e.GetString() : null, null, null);
+    }
 
     public static (bool Ok, string? Error) ClientSubmitPassword(string password) =>
         CallWithString(password, lanshare_client_submit_password);

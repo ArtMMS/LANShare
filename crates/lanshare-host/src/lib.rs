@@ -18,6 +18,7 @@ mod kick;
 mod registry;
 mod stream_bridge;
 mod streams;
+mod succession;
 
 pub use engine::{HostConfig, HostEngine};
 pub use events::{HostEvent, LocalAddress, LogLevel, UserEntry};
