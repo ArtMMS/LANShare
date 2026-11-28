@@ -408,11 +408,37 @@ fn print_users(users: &HashMap<u64, String>) {
     }
 }
 
-/// Aceita "192.168.0.10" ou "192.168.0.10:47800" (só IPv4 por enquanto).
+/// Aceita IPv4 ("192.168.0.10", "192.168.0.10:47800") e IPv6 ("2804:14c::10",
+/// "[2804:14c::10]", "[2804:14c::10]:47800"). Sem porta = DEFAULT_PORT.
 fn normalize_address(entrada: &str) -> String {
+    let entrada = entrada.trim();
+
+    // Um IP sozinho (IPv4 ou IPv6): põe a porta padrão (o IPv6 ganha os colchetes)
+    if let Ok(ip) = entrada.parse::<std::net::IpAddr>() {
+        return std::net::SocketAddr::new(ip, DEFAULT_PORT).to_string();
+    }
+    // IPv6 entre colchetes, sem porta
+    if entrada.starts_with('[') && entrada.ends_with(']') {
+        return format!("{entrada}:{DEFAULT_PORT}");
+    }
     if entrada.contains(':') {
         entrada.to_string()
     } else {
         format!("{entrada}:{DEFAULT_PORT}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_address;
+
+    #[test]
+    fn enderecos_ipv4_e_ipv6_ganham_a_porta_certa() {
+        assert_eq!(normalize_address("192.168.0.10"), "192.168.0.10:47800");
+        assert_eq!(normalize_address(" 26.10.0.5:5000 "), "26.10.0.5:5000");
+        assert_eq!(normalize_address("2804:14c::10"), "[2804:14c::10]:47800");
+        assert_eq!(normalize_address("[2804:14c::10]"), "[2804:14c::10]:47800");
+        assert_eq!(normalize_address("[2804:14c::10]:5000"), "[2804:14c::10]:5000");
+        assert_eq!(normalize_address("meu-pc"), "meu-pc:47800");
     }
 }

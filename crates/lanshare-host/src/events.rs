@@ -42,6 +42,9 @@ pub enum HostEvent {
         has_password: bool,
         max_clients: Option<usize>,
         local_addresses: Vec<LocalAddress>,
+        /// Endereço para a conexão direta pela internet ("[ipv6]:porta").
+        /// None = este PC não tem IPv6 público.
+        public_ipv6: Option<String>,
     },
 
     /// A sala foi fechada.
@@ -174,3 +177,5 @@ impl EventSender {
         self.log(LogLevel::Warn, message);
     }
 }
+
+

@@ -4,6 +4,7 @@
 //! - `HostEngine` (engine.rs) é o motor: recebe comandos e emite eventos (events.rs).
 //! - `run_cli()` (cli.rs) é o terminal que usa o motor (`lanshare host`).
 //! - streams.rs guarda quem está transmitindo na sala e onde assistir.
+//! - ipv6.rs acha o IPv6 público do PC (conexão direta pela internet, sem VPN).
 //! - A captura, a compressão e o envio moram no crate lanshare-stream.
 //! - A interface gráfica usa o mesmo motor pela FFI.
 
@@ -11,6 +12,7 @@ mod cli;
 mod discovery;
 mod engine;
 mod events;
+mod ipv6;
 mod kick;
 mod registry;
 mod stream_bridge;
@@ -27,3 +29,5 @@ pub use lanshare_stream::{CaptureTarget, StreamSettings, PREVIEW_MAX_HEIGHT, PRE
 pub fn run_cli() -> std::io::Result<()> {
     cli::run()
 }
+
+

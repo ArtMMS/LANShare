@@ -672,6 +672,16 @@ async fn run_session(
             if let Some(text) = probe_failed_host(target, &username).await {
                 return SessionEnd::Failed(text);
             }
+            if target.is_ipv6() {
+                return SessionEnd::Failed(format!(
+                    "{}: {erro}",
+                    tr(
+                        "Não foi possível usar o IPv6 deste PC (a sua internet pode não ter IPv6)",
+                        "Could not use this PC's IPv6 (your internet may not have IPv6)",
+                        "No se pudo usar el IPv6 de este PC (tu internet puede no tener IPv6)"
+                    )
+                ));
+            }
             return SessionEnd::Failed(format!(
                 "{}: {erro}",
                 tr(
@@ -684,6 +694,10 @@ async fn run_session(
         Err(_) => {
             if let Some(text) = probe_failed_host(target, &username).await {
                 return SessionEnd::Failed(text);
+            }
+            // Pela internet, o mais comum é o roteador do Host barrar conexões de fora
+            if target.is_ipv6() {
+                return SessionEnd::Failed(ipv6_unreachable_text("Host"));
             }
             return SessionEnd::Failed(format!(
                 "{} ({} s). {}",
@@ -917,6 +931,24 @@ async fn run_session(
         reason: reason.to_string(),
         local: *shutdown.borrow(),
     }
+}
+
+/// Conexão direta (IPv6) sem resposta: o roteador de quem recebe a conexão quase sempre
+/// bloqueia o que vem de fora. `who` = "Host" (o nome fica igual nos três idiomas).
+pub(crate) fn ipv6_unreachable_text(who: &str) -> String {
+    format!(
+        "{} {who} {}",
+        tr(
+            "Não foi possível alcançar o",
+            "Could not reach the",
+            "No se pudo alcanzar al"
+        ),
+        tr(
+            "pelo IPv6. O roteador dele provavelmente bloqueia conexões vindas da internet: no roteador, libere as portas UDP 47800-47809 para o PC dele (firewall IPv6). Na LAN ou pela VPN isso não é necessário.",
+            "over IPv6. Their router is probably blocking connections from the internet: in the router, allow UDP ports 47800-47809 for their PC (IPv6 firewall). This is not needed on a LAN or VPN.",
+            "por IPv6. Su router probablemente bloquea las conexiones desde internet: en el router, permite los puertos UDP 47800-47809 para su PC (firewall IPv6). En la LAN o por VPN no es necesario."
+        )
+    )
 }
 
 /// O Host não respondeu no QUIC: pergunta pela porta TCP o que houve.

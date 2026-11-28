@@ -11,6 +11,7 @@
 //!
 //! v2.1: a sala é QUIC (UDP, criptografada) na DEFAULT_PORT. Na mesma porta, em TCP, o Host só
 //! responde "versão incompatível" aos Clients antigos (eles mostram o aviso para atualizar).
+//! As duas portas são dual-stack: IPv4 (LAN/VPN) e IPv6 (conexão direta pela internet).
 
 use crate::discovery::{self, RoomSettings};
 use crate::events::{EventSender, HostEvent, LocalAddress, UserEntry};
@@ -37,7 +38,7 @@ use lanshare_viewer::{TileWatcher, Watcher};
 use serde::Deserialize;
 use serde_json::Value;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self as std_mpsc, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -311,13 +312,18 @@ impl HostEngine {
             .thread_name("lanshare-host")
             .build()?;
 
-        let address = format!("0.0.0.0:{DEFAULT_PORT}");
-        let listener = {
+        let (listener, legacy_listener) = {
             let _guard = runtime.enter();
-            Listener::bind((Ipv4Addr::UNSPECIFIED, DEFAULT_PORT).into())?
+            let listener = Listener::bind_dual_stack(DEFAULT_PORT)?;
+            // Só para avisar os Clients antigos; se a porta TCP estiver ocupada, a sala abre igual
+            let legacy = lanshare_net::transport::bind_tcp_dual_stack(DEFAULT_PORT)
+                .and_then(TcpListener::from_std);
+            (listener, legacy)
         };
-        // Só para avisar os Clients antigos; se a porta TCP estiver ocupada, a sala abre igual
-        let legacy_listener = runtime.block_on(TcpListener::bind(&address));
+        let address = match listener.local_addr() {
+            Ok(local) if local.is_ipv6() => format!("[::]:{DEFAULT_PORT} (IPv4 + IPv6)"),
+            _ => format!("0.0.0.0:{DEFAULT_PORT}"),
+        };
 
         let (event_tx, event_rx) = std_mpsc::channel();
         let events = EventSender::new(event_tx);
@@ -368,6 +374,8 @@ impl HostEngine {
             has_password: password.is_some(),
             max_clients: config.max_clients,
             local_addresses: local_addresses(&events),
+            public_ipv6: crate::ipv6::public_ipv6()
+                .map(|ip| SocketAddr::new(IpAddr::V6(ip), DEFAULT_PORT).to_string()),
         });
 
         // Responde aos Clients que procuram salas na rede (UDP)

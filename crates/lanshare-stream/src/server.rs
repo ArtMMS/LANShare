@@ -16,12 +16,13 @@ use crate::events::StreamEvents;
 use crate::sink::{Congestion, StreamSink};
 use lanshare_core::protocol::{
     read_message, ticket_looks_valid, write_message, AudioFrame, Message, VideoFrame,
-    PROTOCOL_VERSION, REJECT_INVALID_TICKET, REJECT_PROTOCOL_MISMATCH, WATCH_TICKET_TTL,
+    PROTOCOL_VERSION, REJECT_INVALID_TICKET, REJECT_PROTOCOL_MISMATCH, STREAM_PORT_FIRST,
+    STREAM_PORT_LAST, WATCH_TICKET_TTL,
 };
 use lanshare_net::{run_connection, ConnectionEvent, Link, Listener, RttProbe};
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -224,11 +225,11 @@ pub struct StreamServer {
 }
 
 impl StreamServer {
-    /// Abre a porta (escolhida pelo Windows) e começa a aceitar espectadores.
-    /// `runtime`: o runtime do tokio de quem transmite (Host ou Client).
+    /// Abre a porta (a primeira livre entre STREAM_PORT_FIRST e STREAM_PORT_LAST, em IPv4 e IPv6)
+    /// e começa a aceitar espectadores. `runtime`: o runtime do tokio de quem transmite.
     pub fn start(runtime: &Handle, events: StreamEvents) -> io::Result<Self> {
         let _guard = runtime.enter();
-        let listener = Listener::bind((Ipv4Addr::UNSPECIFIED, 0).into())?;
+        let listener = bind_stream_port()?;
         let port = listener.local_addr()?.port();
 
         let (shutdown, shutdown_rx) = watch::channel(false);
@@ -384,6 +385,16 @@ impl StreamSink for StreamServer {
     }
 }
 
+/// A primeira porta fixa livre; todas ocupadas (ex.: dois LANShare no mesmo PC) = o Windows escolhe.
+fn bind_stream_port() -> io::Result<Listener> {
+    for port in STREAM_PORT_FIRST..=STREAM_PORT_LAST {
+        if let Ok(listener) = Listener::bind_dual_stack(port) {
+            return Ok(listener);
+        }
+    }
+    Listener::bind_dual_stack(0)
+}
+
 /// Aceita espectadores até o servidor parar.
 async fn accept_loop(listener: Listener, inner: Arc<Inner>, mut shutdown: watch::Receiver<bool>) {
     loop {
@@ -470,6 +481,7 @@ mod tests {
     use super::*;
     use lanshare_core::protocol::new_watch_ticket;
     use lanshare_net::connect as quic_connect;
+    use std::net::Ipv4Addr;
 
     fn new_server(runtime: &tokio::runtime::Runtime) -> StreamServer {
         StreamServer::start(runtime.handle(), StreamEvents::new(|_| {})).unwrap()

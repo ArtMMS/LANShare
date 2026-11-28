@@ -217,15 +217,15 @@ Ping-Based Adaptive Bitrate
 - [x] Lower the FPS (30 → 15) when the bitrate alone is not enough
 
 Direct Connection (IPv6)
-- [ ] Listen on IPv4 and IPv6 at the same time (dual-stack)
-- [ ] Detect the Host's stable public IPv6 address (ignore temporary addresses)
+- [x] Listen on IPv4 and IPv6 at the same time (dual-stack)
+- [x] Detect the Host's stable public IPv6 address (ignore temporary addresses)
 - [ ] Show and copy the Host's IPv6 address in the room
-- [ ] Accept IPv6 addresses in manual connection (`[address]:port`)
+- [x] Accept IPv6 addresses in manual connection (`[address]:port`)
 - [ ] Room discovery on the LAN over IPv6 (multicast)
 - [ ] Configurable connection port in Settings
 - [ ] Add the Windows Firewall rule for LANShare
 - [ ] Clear message when the Host cannot be reached (router blocking the port)
-- [ ] Keep LAN / VPN (Radmin, Hamachi) working as before
+- [x] Keep LAN / VPN (Radmin, Hamachi) working as before
 
 Internet Safety
 - [ ] Limit wrong password attempts per IP

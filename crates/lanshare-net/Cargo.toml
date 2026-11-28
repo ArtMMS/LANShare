@@ -12,3 +12,4 @@ quinn = { workspace = true }
 rustls = { workspace = true }
 rcgen = { workspace = true }
 bytes = "1"
+socket2 = "0.5"

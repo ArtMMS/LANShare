@@ -17,7 +17,8 @@ pub struct FoundRoom {
 impl FoundRoom {
     /// Endereço pronto para conectar, ex.: "192.168.0.10:47800".
     pub fn address(&self) -> String {
-        format!("{}:{}", self.ip, self.info.port)
+        // SocketAddr põe os colchetes num IPv6 ("[2804::1]:47800")
+        std::net::SocketAddr::new(self.ip, self.info.port).to_string()
     }
 }
 
@@ -105,3 +106,4 @@ fn broadcast_targets() -> Vec<SocketAddr> {
 
     targets
 }
+

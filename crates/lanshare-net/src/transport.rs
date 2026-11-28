@@ -4,16 +4,24 @@
 //! o TCP de antes: `Link` implementa AsyncRead/AsyncWrite, então read_message/write_message
 //! continuam iguais. O vídeo e o som vão por fora (streams descartáveis e datagramas: media.rs).
 //!
+//! As portas abertas são dual-stack: aceitam IPv4 (LAN, Radmin, Hamachi) e IPv6 (conexão direta
+//! pela internet) ao mesmo tempo. Endereços IPv4 que chegam pelo IPv6 (::ffff:a.b.c.d) são
+//! convertidos de volta para IPv4.
+//!
 //! Quem abre a porta (Host ou transmissor) gera um certificado autoassinado ao abrir o app.
 //! Quem conecta aceita qualquer certificado: o tráfego fica criptografado, mas ainda não há
 //! conferência de identidade (isso entra junto com a conexão direta pela internet).
 
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
-use quinn::{ClientConfig, Endpoint, IdleTimeout, ServerConfig, TransportConfig, VarInt};
+use quinn::{
+    ClientConfig, Endpoint, EndpointConfig, IdleTimeout, ServerConfig, TokioRuntime,
+    TransportConfig, VarInt,
+};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{self, CryptoProvider};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
+use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
@@ -81,7 +89,7 @@ impl Link {
 
     /// Endereço do outro lado.
     pub fn remote_address(&self) -> SocketAddr {
-        self.connection.remote_address()
+        canonical(self.connection.remote_address())
     }
 
     /// A conexão QUIC (para os caminhos não confiáveis de vídeo e áudio).
@@ -179,6 +187,22 @@ impl Listener {
         Ok(Self { endpoint })
     }
 
+    /// Abre a porta UDP em IPv6 e IPv4 ao mesmo tempo (`port` 0 = o Windows escolhe).
+    /// Sem IPv6 neste PC, abre só em IPv4. Precisa ser chamado dentro do runtime do tokio.
+    pub fn bind_dual_stack(port: u16) -> io::Result<Self> {
+        let socket = match dual_stack_udp(port) {
+            Ok(socket) => socket,
+            Err(_) => return Self::bind((Ipv4Addr::UNSPECIFIED, port).into()),
+        };
+        let endpoint = Endpoint::new(
+            EndpointConfig::default(),
+            Some(server_config()?),
+            socket,
+            Arc::new(TokioRuntime),
+        )?;
+        Ok(Self { endpoint })
+    }
+
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.endpoint.local_addr()
     }
@@ -206,7 +230,7 @@ pub struct Incoming {
 
 impl Incoming {
     pub fn remote_address(&self) -> SocketAddr {
-        self.incoming.remote_address()
+        canonical(self.incoming.remote_address())
     }
 
     /// Termina o handshake (TLS) e espera o stream que quem conectou abre.
@@ -245,6 +269,41 @@ pub async fn connect(addr: SocketAddr) -> io::Result<Link> {
     let (send, recv) = connection.open_bi().await.map_err(io::Error::from)?;
 
     Ok(Link::new(endpoint, connection, send, recv))
+}
+
+/// Uma porta TCP em IPv6 e IPv4 ao mesmo tempo (sem IPv6 neste PC, só IPv4).
+/// Devolve o listener do std já em modo não bloqueante (para o `TcpListener::from_std` do tokio).
+pub fn bind_tcp_dual_stack(port: u16) -> io::Result<std::net::TcpListener> {
+    let listener = match dual_stack_socket(Type::STREAM, Protocol::TCP, port) {
+        Ok(socket) => {
+            socket.listen(128)?;
+            std::net::TcpListener::from(socket)
+        }
+        Err(_) => std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?,
+    };
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+fn dual_stack_udp(port: u16) -> io::Result<std::net::UdpSocket> {
+    let socket = dual_stack_socket(Type::DGRAM, Protocol::UDP, port)?;
+    let socket = std::net::UdpSocket::from(socket);
+    socket.set_nonblocking(true)?;
+    Ok(socket)
+}
+
+/// Socket IPv6 que também aceita IPv4 (no Windows o padrão é só IPv6: precisa desligar).
+fn dual_stack_socket(kind: Type, protocol: Protocol, port: u16) -> io::Result<Socket> {
+    let socket = Socket::new(Domain::IPV6, kind, Some(protocol))?;
+    socket.set_only_v6(false)?;
+    let addr: SocketAddr = (Ipv6Addr::UNSPECIFIED, port).into();
+    socket.bind(&addr.into())?;
+    Ok(socket)
+}
+
+/// IPv4 que chegou por um socket IPv6 (::ffff:a.b.c.d) volta a ser IPv4.
+fn canonical(addr: SocketAddr) -> SocketAddr {
+    SocketAddr::new(addr.ip().to_canonical(), addr.port())
 }
 
 /// Transforma "ip:porta" (ou "nome:porta") em endereço.
@@ -375,6 +434,27 @@ impl ServerCertVerifier for AcceptSelfSigned {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // Porta dual-stack: o mesmo servidor atende por IPv4 e por IPv6 (se o PC tiver IPv6).
+    #[tokio::test]
+    async fn porta_dual_stack_aceita_ipv4() {
+        let listener = Listener::bind_dual_stack(0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let server = tokio::spawn(async move {
+            let incoming = listener.accept().await.unwrap();
+            // O endereço de quem chegou por IPv4 aparece como IPv4 (não ::ffff:...)
+            assert!(incoming.remote_address().is_ipv4());
+            let mut link = incoming.establish().await.unwrap();
+            let _ = link.read_u8().await;
+        });
+
+        let mut link = connect((Ipv4Addr::LOCALHOST, port).into()).await.unwrap();
+        link.write_all(b"x").await.unwrap();
+        link.flush().await.unwrap();
+        drop(link);
+        server.await.unwrap();
+    }
 
     // Conecta pela porta QUIC local, manda bytes nos dois sentidos e confere que chegam iguais.
     #[tokio::test]

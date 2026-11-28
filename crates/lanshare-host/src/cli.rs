@@ -130,6 +130,7 @@ impl EventPrinter {
                 has_password,
                 max_clients,
                 local_addresses,
+                public_ipv6,
             } => {
                 match max_clients {
                     Some(max) => println!("[host] Escutando em {address} (maximo {max} clients)"),
@@ -145,6 +146,10 @@ impl EventPrinter {
                     for local in local_addresses {
                         println!("[host]   {}   ({})", local.ip, local.interface);
                     }
+                }
+                if let Some(ipv6) = public_ipv6 {
+                    println!("[host] Pela internet (IPv6, sem VPN): {ipv6}");
+                    println!("[host]   (o roteador precisa liberar UDP 47800-47809 para este PC)");
                 }
                 println!("[host] Ctrl+C para encerrar.");
             }
@@ -503,3 +508,5 @@ fn print_help() {
     println!("[host]   camtest [segs]    teste da webcam (lista formatos, grava lanshare-camtest.bmp)");
     println!("[host]   help              mostra esta ajuda");
 }
+
+
