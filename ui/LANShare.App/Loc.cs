@@ -505,7 +505,11 @@ internal static class Loc
         ["Settings_FirewallFailed"] = new[] { "Não foi possível criar a regra.", "Could not create the rule.", "No se pudo crear la regla." },
         ["Settings_FirewallCancelled"] = new[] { "Cancelado (o Windows não deu permissão).", "Cancelled (Windows did not grant permission).", "Cancelado (Windows no dio permiso)." },
         ["Host_Ipv6Header"] = new[] { "Conexão direta (IPv6, sem VPN)", "Direct connection (IPv6, no VPN)", "Conexión directa (IPv6, sin VPN)" },
-        ["Host_Ipv6Copy"] = new[] { "Copiar", "Copy", "Copiar" },
+        ["Host_Ipv6Copy"] = new[] { "Copiar IP", "Copy IP", "Copiar IP" },
+        ["Create_Title"] = new[] { "Criar sala", "Create room", "Crear sala" },
+        ["Create_Subtitle"] = new[] { "Nova sala", "New room", "Nueva sala" },
+        ["Room_Leave"] = new[] { "Sair da sala", "Leave the room", "Salir de la sala" },
+        ["Room_CloseRoom"] = new[] { "Fechar a sala", "Close the room", "Cerrar la sala" },
         ["Host_ModeLan"] = new[] { "Conexão via LAN", "LAN connection", "Conexión por LAN" },
         ["Host_ModeIpv6"] = new[] { "Conexão IPv6", "IPv6 connection", "Conexión IPv6" },
         ["Host_NoIpv6"] = new[]

@@ -25,7 +25,7 @@ public partial class MainWindow : Window
 
     // Estrutura geral
     private readonly Grid _mainLayout, _clientLobby;
-    private readonly StackPanel _homePanel;
+    private readonly Panel _homePanel;
     private readonly DockPanel _hostPanel, _clientPanel;
     private readonly Border _clientConnecting;
     private readonly TextBlock _versionText, _placeholderText, _infoText;
@@ -99,6 +99,8 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        // Antes das telas: o fundo animado e o radar perguntam a ele se podem animar
+        AnimationGate.Attach(this);
         InitializeComponent();
 
         // Permite à janela receber o foco (usado para tirar o cursor do campo do nome)
@@ -106,7 +108,8 @@ public partial class MainWindow : Window
 
         _mainLayout = Find<Grid>("MainLayout");
         _clientLobby = Find<Grid>("ClientLobby");
-        _homePanel = Find<StackPanel>("HomePanel");
+        _homePanel = Find<Panel>("HomePanel");
+        InitScreens();
         _hostPanel = Find<DockPanel>("HostPanel");
         _clientPanel = Find<DockPanel>("ClientPanel");
         _clientConnecting = Find<Border>("ClientConnecting");
@@ -370,9 +373,9 @@ public partial class MainWindow : Window
     private void ShowMode(Mode mode)
     {
         _mode = mode;
-        _homePanel.IsVisible = mode == Mode.Home;
         _hostPanel.IsVisible = mode == Mode.Host;
         _clientPanel.IsVisible = mode == Mode.Client;
+        UpdateScreens();
 
         HidePreview(mode switch
         {
@@ -395,6 +398,7 @@ public partial class MainWindow : Window
 
         _clientLobby.IsVisible = lobby;
         _clientConnecting.IsVisible = connecting;
+        UpdateRadar();
         _roomView.IsVisible = room;
         _placeholderText.IsVisible = !lobby && !connecting && !room && !_previewImage.IsVisible;
     }
@@ -716,6 +720,7 @@ public partial class MainWindow : Window
         _roomNameBox.IsEnabled = _passwordBox.IsEnabled = !_roomOpen;
         UpdateConnectionModeButtons();
         UpdateInviteButtons();
+        UpdateScreens();
 
         _hostBackButton.IsVisible = !_roomOpen; // com a sala aberta, "Fechar sala" já volta ao início
 
@@ -1062,6 +1067,7 @@ public partial class MainWindow : Window
         }
 
         _roomCount = entries.Count;
+        UpdateRadar();
         SetRoomsStatus(entries.Count == 0 ? Loc.T("Client_NoRooms") : "");
 
         // Só refaz a lista se algo mudou (para não perder a seleção a cada busca)
@@ -1178,9 +1184,12 @@ public partial class MainWindow : Window
         };
 
         _clientUsersHeader.IsVisible = _clientUsersPanel.IsVisible = connected;
-        _clientDisconnectButton.IsVisible = connected;
+        // Na sala, quem sai é o botão vermelho da barra de baixo
+        _clientDisconnectButton.IsVisible = false;
         UpdateInviteButtons();
         _clientBackButton.Content = Loc.T(idle ? "Common_BackHome" : "Client_LeaveAndBack");
+        _clientBackButton.IsVisible = !connected;
+        UpdateScreens();
 
         UpdateProfileState();
         UpdateStage();

@@ -8,6 +8,98 @@
         MinWidth="720" MinHeight="480">
 
     <Window.Styles>
+        <!-- Botões da tela inicial (Criar sala / Entrar em sala): neon, crescem um pouco com o mouse -->
+        <Style Selector="Button.neon">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="0,18" />
+            <Setter Property="FontSize" Value="24" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="Background" Value="#CC1A1E26" />
+            <Setter Property="BorderBrush" Value="#5B8CFF" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="RenderTransform" Value="scale(1)" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Button.neon /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BoxShadow" Value="0 0 18 1 #664F7CFF, inset 0 0 12 0 #224F7CFF" />
+        </Style>
+        <Style Selector="Button.neon:pointerover">
+            <Setter Property="RenderTransform" Value="scale(1.04)" />
+        </Style>
+        <Style Selector="Button.neon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#E6202634" />
+            <Setter Property="BorderBrush" Value="#8FB0FF" />
+            <Setter Property="BoxShadow" Value="0 0 30 3 #994F7CFF, inset 0 0 16 0 #334F7CFF" />
+        </Style>
+        <Style Selector="Button.neon:pressed">
+            <Setter Property="RenderTransform" Value="scale(0.98)" />
+        </Style>
+
+        <!-- Cartão de vidro (Criar sala) -->
+        <Style Selector="Border.glass">
+            <Setter Property="Background" Value="#B31A1F28" />
+            <Setter Property="BorderBrush" Value="#665B8CFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="BoxShadow" Value="0 0 28 0 #444F7CFF" />
+        </Style>
+        <Style Selector="TextBox.glassInput">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="TextBox.glassInput /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="#991A1E26" />
+            <Setter Property="BorderBrush" Value="#556A7A99" />
+        </Style>
+        <Style Selector="TextBox.glassInput:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="#CC10141B" />
+            <Setter Property="BorderBrush" Value="#8FB0FF" />
+        </Style>
+
+        <!-- Abrir sala (azul cheio) -->
+        <Style Selector="Button.openRoom">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="0,11" />
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="#2F8CFF" />
+        </Style>
+        <Style Selector="Button.openRoom:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#4A9CFF" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style Selector="Button.openRoom:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#2577DD" />
+        </Style>
+
+        <!-- Botões compactos da sala (Copiar convite / Copiar IP) -->
+        <Style Selector="Button.chip">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Background" Value="#1F2530" />
+            <Setter Property="BorderBrush" Value="#2E3746" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#243045" />
+            <Setter Property="BorderBrush" Value="#5B8CFF" />
+        </Style>
+        <Style Selector="Button.chip TextBlock.icon">
+            <Setter Property="Foreground" Value="#7CA7FF" />
+        </Style>
+
         <!-- Tipo de conexão da sala (Conexão via LAN / Conexão IPv6) -->
         <Style Selector="Button.connMode">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -162,266 +254,333 @@
 
     <Grid>
 
-        <!-- Layout principal: lateral + área grande -->
-        <Grid x:Name="MainLayout" ColumnDefinitions="300,*">
+        <!-- MainLayout: tudo menos as janelas por cima (as Configurações borram e travam ele) -->
+        <Grid x:Name="MainLayout">
 
-            <!-- Painel lateral -->
-            <Border x:Name="Sidebar" Grid.Column="0" Background="#1B1F24" Padding="20">
-                <DockPanel LastChildFill="True">
+            <!-- Fundo animado (início, criar sala e entrar em sala). Na sala ele some e para:
+                 nada animando lá, para ficar leve em PCs mais fracos -->
+            <l:ParticleBackground x:Name="Particles" />
 
-                    <!-- Título com a versão (clicar em "LANShare" abre a página do projeto no GitHub) -->
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,16">
-                        <TextBlock x:Name="TitleText" Text="LANShare" FontSize="24" FontWeight="SemiBold"
-                                   Cursor="Hand"
-                                   ToolTip.Tip="{l:Tr Title_Tooltip}"
-                                   PointerPressed="OnTitlePointerPressed" />
-                        <TextBlock x:Name="VersionText" FontSize="13" Opacity="0.6"
-                                   VerticalAlignment="Bottom" Margin="0,0,0,4" />
-                    </StackPanel>
+            <!-- Sala e lista de salas: lateral + área grande -->
+            <Grid x:Name="RoomLayout" ColumnDefinitions="300,*" IsVisible="False">
 
-                    <!-- Rodapé fixo (todas as telas): atualização + apoio + perfil -->
-                    <StackPanel DockPanel.Dock="Bottom" Spacing="10" Margin="0,12,0,0">
+                <!-- Painel lateral -->
+                <Border x:Name="Sidebar" Grid.Column="0" Background="#1B1F24" Padding="20">
+                    <DockPanel LastChildFill="True">
 
-                        <!-- Aviso de versão nova (só aparece quando o GitHub tem uma) -->
-                        <Border x:Name="UpdateCard" Background="#1F2A3A" BorderBrush="#4F7CFF"
-                                BorderThickness="1" CornerRadius="10" Padding="12" IsVisible="False">
-                            <StackPanel Spacing="8">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Classes="icon" Text="&#xE895;" FontSize="16" />
-                                    <TextBlock x:Name="UpdateTitle" Text="{l:Tr Update_AvailableTitle}"
-                                               FontWeight="SemiBold" VerticalAlignment="Center" />
-                                </StackPanel>
-                                <TextBlock x:Name="UpdateText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
-                                <ProgressBar x:Name="UpdateProgress" Minimum="0" Maximum="100" Height="6"
-                                             IsVisible="False" />
-                                <Grid x:Name="UpdateButtons" ColumnDefinitions="*,8,*">
-                                    <Button x:Name="UpdateLaterButton" Grid.Column="0" Content="{l:Tr Update_Later}"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                                    <Button x:Name="UpdateNowButton" Grid.Column="2" Content="{l:Tr Update_Now}"
-                                            Classes="accent"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                                </Grid>
-                                <TextBlock x:Name="UpdateNotesLink" Text="{l:Tr Update_Notes}" FontSize="12"
-                                           Foreground="#7CA7FF" Cursor="Hand" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Border>
-
-                        <Button Classes="support" Content="{l:Tr Support_Button}"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                Click="OnSupportClick" />
-
-                        <Border Background="#23282F" CornerRadius="10" Padding="10">
-                            <Grid ColumnDefinitions="Auto,*,Auto">
-                                <Border x:Name="AvatarButton" Width="44" Height="44" Cursor="Hand"
-                                        Background="Transparent" VerticalAlignment="Center"
-                                        ToolTip.Tip="{l:Tr Avatar_ChangeTooltip}">
-                                    <Ellipse x:Name="AvatarImage" Width="44" Height="44" />
-                                </Border>
-
-                                <StackPanel Grid.Column="1" Margin="10,0,6,0" VerticalAlignment="Center">
-                                    <TextBox x:Name="ProfileNameBox" Classes="inline" MaxLength="24"
-                                             ToolTip.Tip="{l:Tr Profile_EditNameTooltip}" />
-                                    <TextBlock x:Name="ProfileNameError" Foreground="#FF6B6B" FontSize="12"
-                                               TextWrapping="Wrap" IsVisible="False" />
-                                </StackPanel>
-
-                                <Button x:Name="SettingsButton" Grid.Column="2" Width="40" Height="40" Padding="7"
-                                        VerticalAlignment="Center" ToolTip.Tip="{l:Tr Settings_Title}">
-                                    <Image Source="avares://LANShare/Assets/settings.png" Width="26" Height="26" />
-                                </Button>
-                            </Grid>
-                        </Border>
-                    </StackPanel>
-
-                    <!-- Os três painéis ocupam o mesmo espaço; só um aparece por vez -->
-                    <Grid>
-
-                        <!-- ── Início ── -->
-                        <StackPanel x:Name="HomePanel" Spacing="8">
-                            <TextBlock Text="{l:Tr Home_Start}" FontSize="11" Opacity="0.5" />
-                            <Button x:Name="CreateRoomButton" Content="{l:Tr Home_CreateRoom}"
-                                    HorizontalAlignment="Stretch" />
-                            <Button x:Name="JoinRoomButton" Content="{l:Tr Home_JoinRoom}"
-                                    HorizontalAlignment="Stretch" />
+                        <!-- Título com a versão (clicar em "LANShare" abre a página do projeto no GitHub) -->
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,16">
+                            <TextBlock x:Name="TitleText" Text="LANShare" FontSize="24" FontWeight="SemiBold"
+                                       Cursor="Hand"
+                                       ToolTip.Tip="{l:Tr Title_Tooltip}"
+                                       PointerPressed="OnTitlePointerPressed" />
+                            <TextBlock x:Name="VersionText" FontSize="13" Opacity="0.6"
+                                       VerticalAlignment="Bottom" Margin="0,0,0,4" />
                         </StackPanel>
 
-                        <!-- ── Criar sala (Host) ── -->
-                        <DockPanel x:Name="HostPanel" LastChildFill="True" IsVisible="False">
+                        <!-- Rodapé (apoio + perfil): o mesmo em todas as telas, muda de lugar conforme a tela -->
+                        <Border x:Name="SidebarFooterSlot" DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                            <StackPanel x:Name="Footer" Spacing="10">
 
-                            <!-- Só aparece com a sala fechada (com ela aberta, "Fechar sala" já volta ao início) -->
-                            <Button x:Name="HostBackButton" DockPanel.Dock="Bottom" Content="{l:Tr Common_BackHome}"
-                                    HorizontalAlignment="Stretch" Margin="0,12,0,0" />
-
-                            <!-- A lista de usuários ocupa só o espaço que sobra e rola dentro dele
-                                 (com muita gente na sala, ela não invade os botões de baixo) -->
-                            <Grid RowDefinitions="Auto,*">
-                                <StackPanel Grid.Row="0" Spacing="6">
-                                    <TextBlock Text="{l:Tr Host_StatusHeader}" FontSize="11" Opacity="0.5" />
-                                    <TextBlock x:Name="StatusLabel" Text="{l:Tr Host_RoomClosed}" />
-
-                                    <TextBlock Text="{l:Tr Host_ConnectionHeader}" FontSize="11" Opacity="0.5" Margin="0,12,0,0" />
-                                    <TextBox x:Name="RoomNameBox" PlaceholderText="{l:Tr Host_RoomNamePlaceholder}" />
-                                    <TextBox x:Name="PasswordBox" PlaceholderText="{l:Tr Host_PasswordPlaceholder}" PasswordChar="●" />
-
-                                    <!-- Tipo de conexão da sala: LAN/VPN (Radmin, Hamachi...) ou IPv6 (direto pela internet) -->
-                                    <Grid ColumnDefinitions="*,6,*">
-                                        <Button x:Name="LanModeButton" Grid.Column="0" Classes="connMode"
-                                                Content="{l:Tr Host_ModeLan}" />
-                                        <Button x:Name="Ipv6ModeButton" Grid.Column="2" Classes="connMode"
-                                                Content="{l:Tr Host_ModeIpv6}" />
-                                    </Grid>
-
-                                    <Button x:Name="RoomButton" Content="{l:Tr Host_OpenRoom}" HorizontalAlignment="Stretch" />
-                                    <Button x:Name="HostInviteButton" Content="{l:Tr Invite_Copy}"
-                                            HorizontalAlignment="Stretch" IsVisible="False" />
-
-                                    <!-- Conexão IPv6 com a sala aberta: só o botão de copiar (o endereço não aparece na
-                                         tela, para não vazar numa transmissão). A explicação aparece parando o mouse nele. -->
-                                    <StackPanel x:Name="Ipv6Panel" Spacing="4" Margin="0,12,0,0" IsVisible="False">
-                                        <TextBlock Text="{l:Tr Host_Ipv6Header}" FontSize="11" Opacity="0.5" />
-                                        <Button x:Name="Ipv6CopyButton" Content="{l:Tr Host_Ipv6Copy}"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                                ToolTip.ShowDelay="2000" />
-                                    </StackPanel>
-
-                                    <TextBlock x:Name="HostUsersHeader" Text="{l:Tr Room_UsersHeader}" FontSize="11" Opacity="0.5"
-                                               Margin="0,12,0,6" HorizontalAlignment="Left" />
-                                </StackPanel>
-
-                                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-                                    <!-- Margem à direita: a barra de rolagem não fica por cima do botão Expulsar -->
-                                    <StackPanel x:Name="UsersPanel" Spacing="8" Margin="0,0,10,0" />
-                                </ScrollViewer>
-                            </Grid>
-                        </DockPanel>
-
-                        <!-- ── Entrar em sala (Client) ── -->
-                        <DockPanel x:Name="ClientPanel" LastChildFill="True" IsVisible="False">
-
-                            <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
-                                <Button x:Name="ClientInviteButton" Content="{l:Tr Invite_Copy}"
-                                        HorizontalAlignment="Stretch" IsVisible="False" />
-                                <Button x:Name="ClientDisconnectButton" Content="{l:Tr Client_Disconnect}"
-                                        HorizontalAlignment="Stretch" IsVisible="False" />
-                                <Button x:Name="ClientBackButton" Content="{l:Tr Common_BackHome}"
-                                        HorizontalAlignment="Stretch" />
-                            </StackPanel>
-
-                            <ScrollViewer>
-                                <StackPanel Spacing="6" Margin="0,0,8,0">
-                                    <TextBlock Text="{l:Tr Host_StatusHeader}" FontSize="11" Opacity="0.5" />
-                                    <TextBlock x:Name="ClientStatusLabel" Text="{l:Tr Client_Disconnected}" />
-
-                                    <TextBlock x:Name="ClientUsersHeader" Text="{l:Tr Room_UsersHeader}" FontSize="11"
-                                               Opacity="0.5" Margin="0,12,0,0" IsVisible="False"
-                                               HorizontalAlignment="Left" />
-                                    <StackPanel x:Name="ClientUsersPanel" Spacing="8" IsVisible="False" />
-                                </StackPanel>
-                            </ScrollViewer>
-                        </DockPanel>
-
-                    </Grid>
-                </DockPanel>
-            </Border>
-
-            <!-- Área grande: salas / conexão / vídeo + barra de informações -->
-            <Border Grid.Column="1" Background="#111418">
-                <Grid RowDefinitions="*,Auto">
-
-                    <Grid Grid.Row="0">
-
-                        <!-- Client desconectado: lista de salas e entrada por IP -->
-                        <Grid x:Name="ClientLobby" ColumnDefinitions="3*,2*" Margin="32" IsVisible="False">
-
-                            <DockPanel Grid.Column="0" Margin="0,0,16,0">
-                                <TextBlock DockPanel.Dock="Top" Classes="section" Text="{l:Tr Client_RoomsSection}" />
-                                <Border Classes="card">
-                                    <DockPanel>
-                                        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
-                                            <TextBlock Classes="cardTitle" Text="{l:Tr Client_RoomsTitle}"
-                                                       VerticalAlignment="Center" />
-                                            <Button Grid.Column="1" x:Name="RefreshRoomsButton"
-                                                    Padding="12,6" VerticalAlignment="Center">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <TextBlock Classes="icon" Text="&#xE72C;" />
-                                                    <TextBlock Text="{l:Tr Client_Refresh}" />
-                                                </StackPanel>
-                                            </Button>
+                                <!-- Aviso de versão nova (só aparece quando o GitHub tem uma) -->
+                                <Border x:Name="UpdateCard" Background="#1F2A3A" BorderBrush="#4F7CFF"
+                                        BorderThickness="1" CornerRadius="10" Padding="12" IsVisible="False">
+                                    <StackPanel Spacing="8">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Classes="icon" Text="&#xE895;" FontSize="16" />
+                                            <TextBlock x:Name="UpdateTitle" Text="{l:Tr Update_AvailableTitle}"
+                                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="UpdateText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
+                                        <ProgressBar x:Name="UpdateProgress" Minimum="0" Maximum="100" Height="6"
+                                                     IsVisible="False" />
+                                        <Grid x:Name="UpdateButtons" ColumnDefinitions="*,8,*">
+                                            <Button x:Name="UpdateLaterButton" Grid.Column="0" Content="{l:Tr Update_Later}"
+                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                                            <Button x:Name="UpdateNowButton" Grid.Column="2" Content="{l:Tr Update_Now}"
+                                                    Classes="accent"
+                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                                         </Grid>
-                                        <TextBlock DockPanel.Dock="Top" x:Name="RoomsStatusText"
-                                                   Opacity="0.7" FontSize="13" TextWrapping="Wrap"
-                                                   Margin="0,0,0,10" IsVisible="False" />
-                                        <ListBox x:Name="RoomsList" Classes="rooms" />
-                                    </DockPanel>
-                                </Border>
-                            </DockPanel>
-
-                            <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Top">
-                                <TextBlock Classes="section" Text="{l:Tr Client_IpSection}" />
-                                <Border Classes="card">
-                                    <StackPanel Spacing="12">
-                                        <TextBlock Classes="cardTitle" Text="{l:Tr Client_IpTitle}" />
-                                        <TextBox x:Name="ClientAddressBox"
-                                                 PlaceholderText="{l:Tr Client_IpPlaceholder}" />
-                                        <Button x:Name="ClientConnectButton" HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Text="{l:Tr Client_Connect}" />
-                                                <TextBlock Classes="icon" Text="&#xE71B;" />
-                                            </StackPanel>
-                                        </Button>
+                                        <TextBlock x:Name="UpdateNotesLink" Text="{l:Tr Update_Notes}" FontSize="12"
+                                                   Foreground="#7CA7FF" Cursor="Hand" HorizontalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
-                            </StackPanel>
-                        </Grid>
 
-                        <!-- Client conectando: andamento e pedido de senha -->
-                        <Border x:Name="ClientConnecting" Classes="card" Width="380"
-                                HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="False">
-                            <StackPanel Spacing="12">
-                                <TextBlock x:Name="ConnectingTitle" Classes="cardTitle" Text="{l:Tr Client_Connecting}"
-                                           TextWrapping="Wrap" />
-                                <TextBlock x:Name="ConnectingText" Opacity="0.7" TextWrapping="Wrap" />
+                                <Button x:Name="SupportButton" Classes="support" Content="{l:Tr Support_Button}"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                        Click="OnSupportClick" />
 
-                                <!-- Só aparece quando o Host pede senha -->
-                                <StackPanel x:Name="PasswordPanel" Spacing="8" IsVisible="False">
-                                    <TextBlock x:Name="PasswordHint" Text="{l:Tr Client_RoomHasPassword}" />
-                                    <TextBox x:Name="ClientPasswordBox" PlaceholderText="{l:Tr Client_PasswordPlaceholder}"
-                                             PasswordChar="●" />
-                                    <Button x:Name="PasswordConfirmButton" Content="{l:Tr Client_Enter}"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                                </StackPanel>
+                                <Border Background="#23282F" CornerRadius="10" Padding="10">
+                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                        <Border x:Name="AvatarButton" Width="44" Height="44" Cursor="Hand"
+                                                Background="Transparent" VerticalAlignment="Center"
+                                                ToolTip.Tip="{l:Tr Avatar_ChangeTooltip}">
+                                            <Ellipse x:Name="AvatarImage" Width="44" Height="44" />
+                                        </Border>
 
-                                <Button x:Name="ConnectingCancelButton" Content="{l:Tr Common_Cancel}"
-                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Margin="10,0,6,0" VerticalAlignment="Center">
+                                            <TextBox x:Name="ProfileNameBox" Classes="inline" MaxLength="24"
+                                                     ToolTip.Tip="{l:Tr Profile_EditNameTooltip}" />
+                                            <TextBlock x:Name="ProfileNameError" Foreground="#FF6B6B" FontSize="12"
+                                                       TextWrapping="Wrap" IsVisible="False" />
+                                        </StackPanel>
+
+                                        <Button x:Name="SettingsButton" Grid.Column="2" Width="40" Height="40" Padding="7"
+                                                VerticalAlignment="Center" ToolTip.Tip="{l:Tr Settings_Title}">
+                                            <Image Source="avares://LANShare/Assets/settings.png" Width="26" Height="26" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
 
-                        <!-- Tela da sala: todos em grade (some quando há imagem na área grande).
-                             A margem de baixo deixa espaço para o botão 🎉 dos efeitos sonoros. -->
-                        <Panel x:Name="RoomView" Margin="24,24,24,72" IsVisible="False">
-                            <StackPanel x:Name="RoomRows" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Panel>
+                        <!-- Os dois painéis ocupam o mesmo espaço; só um aparece por vez -->
+                        <Grid>
 
-                        <!-- Prévia da minha transmissão / transmissão que estou assistindo -->
-                        <Image x:Name="PreviewImage" Stretch="Uniform" Margin="16" IsVisible="False" />
-                        <TextBlock x:Name="PlaceholderText"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   TextAlignment="Center"
+                            <!-- ── Sala do Host (aberta) ── -->
+                            <DockPanel x:Name="HostPanel" LastChildFill="True" IsVisible="False">
+
+                                <!-- A lista de usuários ocupa só o espaço que sobra e rola dentro dele -->
+                                <Grid RowDefinitions="Auto,*">
+                                    <StackPanel Grid.Row="0" Spacing="6">
+                                        <TextBlock Text="{l:Tr Host_StatusHeader}" FontSize="11" Opacity="0.5" />
+                                        <TextBlock x:Name="StatusLabel" Text="{l:Tr Host_RoomClosed}" />
+
+                                        <!-- Convite e IPv6: o endereço nunca aparece na tela (não vaza numa transmissão) -->
+                                        <StackPanel Spacing="6" Margin="0,12,0,0">
+                                            <Button x:Name="HostInviteButton" Classes="chip" IsVisible="False">
+                                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                                    <TextBlock Classes="icon" Text="&#xE71B;" />
+                                                    <TextBlock Text="{l:Tr Invite_Copy}" />
+                                                </StackPanel>
+                                            </Button>
+                                            <StackPanel x:Name="Ipv6Panel" IsVisible="False">
+                                                <Button x:Name="Ipv6CopyButton" Classes="chip" ToolTip.ShowDelay="2000">
+                                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                                        <TextBlock Classes="icon" Text="&#xE774;" />
+                                                        <TextBlock Text="{l:Tr Host_Ipv6Copy}" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <TextBlock x:Name="HostUsersHeader" Text="{l:Tr Room_UsersHeader}" FontSize="11" Opacity="0.5"
+                                                   Margin="0,12,0,6" HorizontalAlignment="Left" />
+                                    </StackPanel>
+
+                                    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                                        <!-- Margem à direita: a barra de rolagem não fica por cima do botão ⋯ -->
+                                        <StackPanel x:Name="UsersPanel" Spacing="8" Margin="0,0,10,0" />
+                                    </ScrollViewer>
+                                </Grid>
+                            </DockPanel>
+
+                            <!-- ── Entrar em sala (Client): lista de salas e a sala ── -->
+                            <DockPanel x:Name="ClientPanel" LastChildFill="True" IsVisible="False">
+
+                                <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+                                    <Button x:Name="ClientInviteButton" Classes="chip" IsVisible="False">
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <TextBlock Classes="icon" Text="&#xE71B;" />
+                                            <TextBlock Text="{l:Tr Invite_Copy}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <!-- Na sala, quem desconecta é o botão vermelho da barra de baixo -->
+                                    <Button x:Name="ClientDisconnectButton" Content="{l:Tr Client_Disconnect}"
+                                            HorizontalAlignment="Stretch" IsVisible="False" />
+                                    <Button x:Name="ClientBackButton" Content="{l:Tr Common_BackHome}"
+                                            HorizontalAlignment="Stretch" />
+                                </StackPanel>
+
+                                <ScrollViewer>
+                                    <StackPanel Spacing="6" Margin="0,0,8,0">
+                                        <TextBlock Text="{l:Tr Host_StatusHeader}" FontSize="11" Opacity="0.5" />
+                                        <TextBlock x:Name="ClientStatusLabel" Text="{l:Tr Client_Disconnected}" />
+
+                                        <TextBlock x:Name="ClientUsersHeader" Text="{l:Tr Room_UsersHeader}" FontSize="11"
+                                                   Opacity="0.5" Margin="0,12,0,0" IsVisible="False"
+                                                   HorizontalAlignment="Left" />
+                                        <StackPanel x:Name="ClientUsersPanel" Spacing="8" IsVisible="False" />
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </DockPanel>
+
+                        </Grid>
+                    </DockPanel>
+                </Border>
+
+                <!-- Área grande: salas / conexão / vídeo + barra de informações -->
+                <Border x:Name="Stage" Grid.Column="1" Background="#111418">
+                    <Grid RowDefinitions="*,Auto">
+
+                        <Grid Grid.Row="0">
+
+                            <!-- Client desconectado: lista de salas e entrada por IP -->
+                            <Grid x:Name="ClientLobby" ColumnDefinitions="3*,2*" Margin="32" IsVisible="False">
+
+                                <DockPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock DockPanel.Dock="Top" Classes="section" Text="{l:Tr Client_RoomsSection}" />
+                                    <Border Classes="card">
+                                        <DockPanel>
+                                            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+                                                <TextBlock Classes="cardTitle" Text="{l:Tr Client_RoomsTitle}"
+                                                           VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" x:Name="RefreshRoomsButton"
+                                                        Padding="12,6" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Classes="icon" Text="&#xE72C;" />
+                                                        <TextBlock Text="{l:Tr Client_Refresh}" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+                                            <!-- Sem salas: o radar procurando (some quando aparece alguma sala) -->
+                                            <Panel>
+                                                <ListBox x:Name="RoomsList" Classes="rooms" />
+                                                <StackPanel x:Name="RadarPanel" Spacing="18"
+                                                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <l:RadarControl Width="240" Height="240" HorizontalAlignment="Center" />
+                                                    <TextBlock x:Name="RoomsStatusText" FontSize="17" Opacity="0.85"
+                                                               TextAlignment="Center" TextWrapping="Wrap" MaxWidth="360"
+                                                               HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                            </Panel>
+                                        </DockPanel>
+                                    </Border>
+                                </DockPanel>
+
+                                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Top">
+                                    <TextBlock Classes="section" Text="{l:Tr Client_IpSection}" />
+                                    <Border Classes="card">
+                                        <StackPanel Spacing="12">
+                                            <TextBlock Classes="cardTitle" Text="{l:Tr Client_IpTitle}" />
+                                            <TextBox x:Name="ClientAddressBox"
+                                                     PlaceholderText="{l:Tr Client_IpPlaceholder}" />
+                                            <Button x:Name="ClientConnectButton" HorizontalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{l:Tr Client_Connect}" />
+                                                    <TextBlock Classes="icon" Text="&#xE71B;" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Client conectando: andamento e pedido de senha -->
+                            <Border x:Name="ClientConnecting" Classes="card" Width="380"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="False">
+                                <StackPanel Spacing="12">
+                                    <TextBlock x:Name="ConnectingTitle" Classes="cardTitle" Text="{l:Tr Client_Connecting}"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock x:Name="ConnectingText" Opacity="0.7" TextWrapping="Wrap" />
+
+                                    <!-- Só aparece quando o Host pede senha -->
+                                    <StackPanel x:Name="PasswordPanel" Spacing="8" IsVisible="False">
+                                        <TextBlock x:Name="PasswordHint" Text="{l:Tr Client_RoomHasPassword}" />
+                                        <TextBox x:Name="ClientPasswordBox" PlaceholderText="{l:Tr Client_PasswordPlaceholder}"
+                                                 PasswordChar="●" />
+                                        <Button x:Name="PasswordConfirmButton" Content="{l:Tr Client_Enter}"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                                    </StackPanel>
+
+                                    <Button x:Name="ConnectingCancelButton" Content="{l:Tr Common_Cancel}"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Tela da sala: todos em grade (some quando há imagem na área grande).
+                                 A margem de baixo deixa espaço para o botão 🎉 dos efeitos sonoros. -->
+                            <Panel x:Name="RoomView" Margin="24,24,24,72" IsVisible="False">
+                                <StackPanel x:Name="RoomRows" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Panel>
+
+                            <!-- Prévia da minha transmissão / transmissão que estou assistindo -->
+                            <Image x:Name="PreviewImage" Stretch="Uniform" Margin="16" IsVisible="False" />
+                            <TextBlock x:Name="PlaceholderText"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Margin="32"
+                                       Opacity="0.7"
+                                       Text="" />
+                        </Grid>
+
+                        <TextBlock x:Name="InfoText" Grid.Row="1"
+                                   Margin="16,0,16,12"
                                    TextWrapping="Wrap"
-                                   Margin="32"
-                                   Opacity="0.7"
+                                   Opacity="0.8"
                                    Text="" />
                     </Grid>
+                </Border>
 
-                    <TextBlock x:Name="InfoText" Grid.Row="1"
-                               Margin="16,0,16,12"
-                               TextWrapping="Wrap"
-                               Opacity="0.8"
-                               Text="" />
-                </Grid>
-            </Border>
+            </Grid>
+
+            <!-- ── Tela inicial ── -->
+            <Grid x:Name="HomePanel" RowDefinitions="Auto,*,Auto">
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8"
+                            HorizontalAlignment="Center" Margin="0,48,0,0">
+                    <TextBlock Text="LANShare" FontSize="34" FontWeight="SemiBold" Cursor="Hand"
+                               ToolTip.Tip="{l:Tr Title_Tooltip}" PointerPressed="OnTitlePointerPressed" />
+                    <TextBlock x:Name="HomeVersionText" FontSize="14" Opacity="0.6"
+                               VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                </StackPanel>
+
+                <StackPanel Grid.Row="1" Width="380" Spacing="20"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Button x:Name="CreateRoomButton" Classes="neon" Content="{l:Tr Home_CreateRoom}" />
+                    <Button x:Name="JoinRoomButton" Classes="neon" Content="{l:Tr Home_JoinRoom}" />
+                </StackPanel>
+
+                <!-- Aqui entra o rodapé (apoio + perfil) -->
+                <Border x:Name="HomeFooterSlot" Grid.Row="2" Width="380"
+                        HorizontalAlignment="Center" Margin="0,0,0,24" />
+            </Grid>
+
+            <!-- ── Criar sala (com a sala fechada) ── -->
+            <Grid x:Name="CreateScreen" IsVisible="False">
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="28,24,0,0"
+                            HorizontalAlignment="Left" VerticalAlignment="Top">
+                    <TextBlock Text="LANShare" FontSize="26" FontWeight="SemiBold" Cursor="Hand"
+                               ToolTip.Tip="{l:Tr Title_Tooltip}" PointerPressed="OnTitlePointerPressed" />
+                    <TextBlock x:Name="CreateVersionText" FontSize="13" Opacity="0.6"
+                               VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                </StackPanel>
+
+                <StackPanel Width="360" Spacing="28" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Border Classes="glass" Padding="26,22">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="{l:Tr Create_Title}" FontSize="24" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="{l:Tr Create_Subtitle}" FontSize="15" Opacity="0.7"
+                                       HorizontalAlignment="Center" Margin="0,0,0,8" />
+
+                            <TextBox x:Name="RoomNameBox" Classes="glassInput"
+                                     PlaceholderText="{l:Tr Host_RoomNamePlaceholder}" />
+                            <TextBox x:Name="PasswordBox" Classes="glassInput" PasswordChar="●"
+                                     PlaceholderText="{l:Tr Host_PasswordPlaceholder}" />
+
+                            <!-- Tipo de conexão da sala: LAN/VPN (Radmin, Hamachi...) ou IPv6 (direto pela internet) -->
+                            <Grid ColumnDefinitions="*,6,*" Margin="0,4,0,0">
+                                <Button x:Name="LanModeButton" Grid.Column="0" Classes="connMode"
+                                        Content="{l:Tr Host_ModeLan}" />
+                                <Button x:Name="Ipv6ModeButton" Grid.Column="2" Classes="connMode"
+                                        Content="{l:Tr Host_ModeIpv6}" />
+                            </Grid>
+
+                            <Button x:Name="RoomButton" Classes="openRoom" Content="{l:Tr Host_OpenRoom}"
+                                    Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <Button x:Name="HostBackButton" Content="{l:Tr Common_BackHome}" HorizontalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Aqui entra o rodapé (só o perfil) -->
+                <Border x:Name="CreateFooterSlot" Width="260" Margin="20"
+                        HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+            </Grid>
 
         </Grid>
 

@@ -63,7 +63,11 @@ public partial class MainWindow
 
     /// Barra de baixo da sala: 🎉, câmera e transmitir.
     private StackPanel _roomBar = null!;
-    private Border _cameraButton = null!, _shareButton = null!;
+    private Border _cameraButton = null!, _shareButton = null!, _leaveButton = null!;
+
+    /// Botão vermelho de sair (fecha a sala, no Host; desconecta, no Client).
+    private static readonly IBrush LeaveRed = new SolidColorBrush(Color.Parse("#F0525A"));
+    private static readonly IBrush LeaveBackground = new SolidColorBrush(Color.Parse("#2A1A1E"));
     private TextBlock _shareIcon = null!, _cameraIcon = null!;
 
     /// A minha câmera está ligada? (Vem dos eventos do motor: camera_started / camera_stopped.)
@@ -523,9 +527,24 @@ public partial class MainWindow
             ZIndex = 20,
             IsVisible = false,
         };
+        // Sair: vermelho, ao lado do monitor (no lugar dos antigos "Fechar sala" / "Desconectar")
+        _leaveButton = RoomBarButton(LeaveIcon());
+        _leaveButton.Background = LeaveBackground;
+        _leaveButton.BorderBrush = LeaveRed;
+        _leaveButton.PointerEntered += (_, _) => SetRoomBarButtonHot(_leaveButton, true);
+        _leaveButton.PointerExited += (_, _) => SetRoomBarButtonHot(_leaveButton, false);
+        _leaveButton.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(_leaveButton).Properties.IsLeftButtonPressed) return;
+            e.Handled = true;
+            SetSoundboardPanel(false);
+            LeaveRoom();
+        };
+
         _roomBar.Children.Add(_sfxButton);
         _roomBar.Children.Add(_cameraButton);
         _roomBar.Children.Add(_shareButton);
+        _roomBar.Children.Add(_leaveButton);
 
         UpdateRoomBar();
         return _roomBar;
@@ -543,7 +562,32 @@ public partial class MainWindow
         _cameraIcon.Foreground = _cameraOn ? WatchedBorder : RoomBarIconOff;
         ToolTip.SetTip(_cameraButton, Loc.T(_cameraOn ? "Room_CameraTurnOff" : "Room_CameraTurnOn"));
         SetRoomBarButtonHot(_cameraButton, _cameraButton.IsPointerOver);
+
+        ToolTip.SetTip(_leaveButton, Loc.T(_roomOpen ? "Room_CloseRoom" : "Room_Leave"));
     }
+
+    /// Sair da sala: o Host fecha a sala (todos saem) e volta ao início; o Client desconecta e
+    /// volta para a lista de salas.
+    private void LeaveRoom()
+    {
+        if (_roomOpen) ToggleRoom();
+        else if (_clientState != ClientState.Idle) NativeMethods.ClientDisconnect();
+    }
+
+    /// Ícone de sair: uma porta aberta com a seta para fora (desenhado, não depende de fonte).
+    private static Control LeaveIcon() => new Avalonia.Controls.Shapes.Path
+    {
+        Data = Geometry.Parse("M9,4 H6 A2,2 0 0 0 4,6 V18 A2,2 0 0 0 6,20 H9 M15,8 L19,12 L15,16 M19,12 H9"),
+        Stroke = LeaveRed,
+        StrokeThickness = 2,
+        StrokeLineCap = PenLineCap.Round,
+        StrokeJoin = PenLineJoin.Round,
+        Width = 18,
+        Height = 18,
+        Stretch = Stretch.Uniform,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     /// Botão redondo da barra, no mesmo estilo do 🎉.
     private static Border RoomBarButton(Control icon) => new()
@@ -735,3 +779,4 @@ public partial class MainWindow
         if (firstFrame) LayoutRoomTiles();
     }
 }
+

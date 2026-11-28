@@ -65,7 +65,7 @@ public partial class MainWindow
 
         // A explicação aparece parando o mouse no botão por 2 segundos
         ToolTip.SetTip(_ipv6CopyButton, Loc.F("Host_Ipv6Hint", $"{port}-{port + 9}"));
-        _ipv6CopyButton.Content = Loc.T("Host_Ipv6Copy");
+        SetChipText(_ipv6CopyButton, Loc.T("Host_Ipv6Copy"));
         _ipv6Panel.IsVisible = _publicIpv6 is not null;
         UpdateConnectionModeButtons();
 
@@ -95,7 +95,7 @@ public partial class MainWindow
         await clipboard.SetTextAsync(text);
 
         // "Copiado!" por um instante, depois volta a "Copiar"
-        _ipv6CopyButton.Content = Loc.T("Host_Ipv6Copied");
-        DispatcherTimer.RunOnce(() => _ipv6CopyButton.Content = Loc.T("Host_Ipv6Copy"), TimeSpan.FromSeconds(1.5));
+        SetChipText(_ipv6CopyButton, Loc.T("Host_Ipv6Copied"));
+        DispatcherTimer.RunOnce(() => SetChipText(_ipv6CopyButton, Loc.T("Host_Ipv6Copy")), TimeSpan.FromSeconds(1.5));
     }
 }

@@ -77,7 +77,7 @@ public partial class MainWindow
 
         // Em tela cheia só o vídeo fica na tela
         _sidebar.IsVisible = !on;
-        _mainLayout.ColumnDefinitions[0].Width = new GridLength(on ? 0 : 300);
+        _roomLayout.ColumnDefinitions[0].Width = new GridLength(on ? 0 : 300);
         _infoText.IsVisible = !on;
         _previewImage.Margin = new Thickness(on ? 0 : 16);
 
@@ -85,3 +85,4 @@ public partial class MainWindow
         OnVolumeFullscreenChanged(on);
     }
 }
+

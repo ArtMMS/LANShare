@@ -101,8 +101,8 @@ public partial class MainWindow
 
         await clipboard.SetTextAsync(InviteLink.Create(invite));
 
-        button.Content = Loc.T("Invite_Copied");
-        DispatcherTimer.RunOnce(() => button.Content = Loc.T("Invite_Copy"), TimeSpan.FromSeconds(1.5));
+        SetChipText(button, Loc.T("Invite_Copied"));
+        DispatcherTimer.RunOnce(() => SetChipText(button, Loc.T("Invite_Copy")), TimeSpan.FromSeconds(1.5));
     }
 
     /// Abre um convite: entra no modo Client e conecta. Se já estiver numa sala, só avisa.

@@ -8,8 +8,9 @@
 
         <!-- Cartão -->
         <Style Selector="Border.card">
-            <Setter Property="Background" Value="#1B1F24" />
-            <Setter Property="BorderBrush" Value="#2A3038" />
+            <!-- Translúcido: o fundo animado aparece por trás (lista de salas, conectando) -->
+            <Setter Property="Background" Value="#CC1A1F27" />
+            <Setter Property="BorderBrush" Value="#3A4658" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="12" />
             <Setter Property="Padding" Value="20" />
@@ -89,3 +90,4 @@
     </Application.Styles>
 
 </Application>
+
