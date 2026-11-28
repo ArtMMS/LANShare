@@ -135,6 +135,7 @@ public partial class MainWindow : Window
         _roomButton = Find<Button>("RoomButton");
         _hostBackButton = Find<Button>("HostBackButton");
         _usersPanel = Find<StackPanel>("UsersPanel");
+        InitPublicIpv6();
 
         _clientStatusLabel = Find<TextBlock>("ClientStatusLabel");
         _roomsStatusText = Find<TextBlock>("RoomsStatusText");
@@ -259,6 +260,8 @@ public partial class MainWindow : Window
         {
             _ = NativeMethods.GetVersion(); // só confere que a DLL do Rust carregou
             NativeMethods.SetLanguage(Loc.Code); // mensagens do motor no idioma do app
+            if (!NativeMethods.SetRoomPort(_preferences.ConnectionPort))
+                _preferences.ConnectionPort = AppPreferences.DefaultConnectionPort; // o motor recusou: volta ao padrão
             var saved = NativeMethods.GetUsername();
             _coreOk = true;
             return saved;
@@ -556,6 +559,7 @@ public partial class MainWindow : Window
             ResetWatch();
             StopTimerIfIdle();
             _usersPanel.Children.Clear();
+            HidePublicIpv6();
             UpdateUi();
             ShowMode(Mode.Home); // fechar a sala já volta para o início
             return;
@@ -601,6 +605,7 @@ public partial class MainWindow : Window
                 {
                     case "started":
                         _placeholderText.Text = Loc.T("Host_RoomOpenHint");
+                        ShowPublicIpv6(e);
                         changedUsers = true; // mostra o próprio Host na lista
                         break;
                     case "user_joined":
@@ -1172,3 +1177,5 @@ public partial class MainWindow : Window
         UpdateStage();
     }
 }
+
+

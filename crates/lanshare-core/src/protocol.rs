@@ -39,13 +39,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Aumente sempre que o formato das mensagens mudar de forma incompatível.
 pub const PROTOCOL_VERSION: u16 = 14;
+/// Porta padrão da sala (pode ser trocada nas Configurações: ports.rs).
 pub const DEFAULT_PORT: u16 = 47800;
-
-/// Portas fixas das transmissões (tela, câmera e câmera pequena de cada pessoa).
-/// Fixas para dar para liberar no roteador na conexão direta por IPv6: UDP 47800–47809
-/// cobre a sala, a descoberta (47801) e as transmissões. Todas ocupadas = o Windows escolhe outra.
-pub const STREAM_PORT_FIRST: u16 = 47802;
-pub const STREAM_PORT_LAST: u16 = 47809;
 
 /// De quanto em quanto tempo enviamos um Ping.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);

@@ -149,6 +149,7 @@ public partial class SettingsView : UserControl
         _browseExeButton.Click += async (_, _) => await BrowseExeAsync();
 
         InitCamera();
+        InitConnection();
     }
 
     /// Idioma escolhido nas preferências (sem escolha = o que está em uso).
@@ -172,6 +173,7 @@ public partial class SettingsView : UserControl
         SetExcludedAppsOpen(false); // toda vez que as Configurações abrem, o cartão vem recolhido
         Refresh();
         RefreshAudioDevices();
+        RefreshConnection();
     }
 
     /// Resultado do "Verificar agora". `busy` = verificando (botão desativado).
@@ -520,3 +522,4 @@ public partial class SettingsView : UserControl
         else Change(p => p.FullscreenKeyValue = key);
     }
 }
+

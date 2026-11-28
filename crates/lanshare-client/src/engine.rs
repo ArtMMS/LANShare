@@ -697,7 +697,7 @@ async fn run_session(
             }
             // Pela internet, o mais comum é o roteador do Host barrar conexões de fora
             if target.is_ipv6() {
-                return SessionEnd::Failed(ipv6_unreachable_text("Host"));
+                return SessionEnd::Failed(ipv6_unreachable_text(target.port()));
             }
             return SessionEnd::Failed(format!(
                 "{} ({} s). {}",
@@ -933,20 +933,21 @@ async fn run_session(
     }
 }
 
-/// Conexão direta (IPv6) sem resposta: o roteador de quem recebe a conexão quase sempre
-/// bloqueia o que vem de fora. `who` = "Host" (o nome fica igual nos três idiomas).
-pub(crate) fn ipv6_unreachable_text(who: &str) -> String {
+/// Conexão direta (IPv6) sem resposta: o roteador do Host quase sempre bloqueia o que vem de
+/// fora. `port` = a porta da sala (a faixa a liberar é ela até ela + 9).
+fn ipv6_unreachable_text(port: u16) -> String {
     format!(
-        "{} {who} {}",
+        "{} {} {}",
         tr(
-            "Não foi possível alcançar o",
-            "Could not reach the",
-            "No se pudo alcanzar al"
+            "Não foi possível alcançar o Host pelo IPv6. O roteador dele provavelmente bloqueia conexões vindas da internet: no roteador, libere as portas UDP",
+            "Could not reach the Host over IPv6. Their router is probably blocking connections from the internet: in the router, allow UDP ports",
+            "No se pudo alcanzar al Host por IPv6. Su router probablemente bloquea las conexiones desde internet: en el router, permite los puertos UDP"
         ),
+        lanshare_core::ports::range_text(port),
         tr(
-            "pelo IPv6. O roteador dele provavelmente bloqueia conexões vindas da internet: no roteador, libere as portas UDP 47800-47809 para o PC dele (firewall IPv6). Na LAN ou pela VPN isso não é necessário.",
-            "over IPv6. Their router is probably blocking connections from the internet: in the router, allow UDP ports 47800-47809 for their PC (IPv6 firewall). This is not needed on a LAN or VPN.",
-            "por IPv6. Su router probablemente bloquea las conexiones desde internet: en el router, permite los puertos UDP 47800-47809 para su PC (firewall IPv6). En la LAN o por VPN no es necesario."
+            "para o PC dele (firewall IPv6). Na LAN ou pela VPN isso não é necessário.",
+            "for their PC (IPv6 firewall). This is not needed on a LAN or VPN.",
+            "para su PC (firewall IPv6). En la LAN o por VPN no es necesario."
         )
     )
 }

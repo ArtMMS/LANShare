@@ -57,6 +57,12 @@ internal sealed class AppPreferences
     /// Procurar versão nova no GitHub ao abrir o app.
     public bool AutoCheckUpdates { get; set; } = true;
 
+    /// Porta da sala (UDP). As transmissões usam as 9 seguintes (padrão 47800-47809).
+    /// Vale para a próxima sala aberta e as próximas transmissões.
+    public int ConnectionPort { get; set; } = DefaultConnectionPort;
+
+    public const int DefaultConnectionPort = 47800;
+
     /// Câmera escolhida em Configurações -> Câmera (o id do Windows). Null = a primeira do PC.
     public string? CameraDeviceId { get; set; }
 
@@ -142,6 +148,7 @@ internal sealed class AppPreferences
         if (string.IsNullOrWhiteSpace(AudioOutputDevice)) AudioOutputDevice = null;
         StreamVolume = Math.Clamp(StreamVolume, 0, 100);
         SfxVolume = Math.Clamp(SfxVolume, 0, 100);
+        if (ConnectionPort is < 1024 or > 65526) ConnectionPort = DefaultConnectionPort;
         ExcludedAudioApps = ExcludedAudioApp.Normalize(ExcludedAudioApps);
     }
 }
@@ -236,3 +243,4 @@ internal sealed class OverlayLayout
     public double Y { get; set; }
     public double Width { get; set; }
 }
+

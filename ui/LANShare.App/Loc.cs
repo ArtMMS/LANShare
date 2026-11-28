@@ -442,6 +442,41 @@ internal static class Loc
         ["Settings_RemoveApp"] = new[] { "Remover da lista", "Remove from the list", "Quitar de la lista" },
         ["Settings_ExeFileType"] = new[] { "Programas", "Programs", "Programas" },
         ["Settings_ExePickerTitle"] = new[] { "Escolha o programa", "Choose the program", "Elige el programa" },
+        ["Settings_Connection"] = new[] { "Conexão", "Connection", "Conexión" },
+        ["Settings_Port"] = new[] { "Porta da sala (UDP)", "Room port (UDP)", "Puerto de la sala (UDP)" },
+        ["Settings_PortDefault"] = new[] { "Padrão", "Default", "Predeterminado" },
+        ["Settings_PortHint"] = new[]
+        {
+            "Usa esta porta e as 9 seguintes ({0}). Vale ao abrir a próxima sala ou transmissão. Fora da porta padrão, quem entra pelo IP digita ip:porta.",
+            "Uses this port and the next 9 ({0}). Applies to the next room or stream you open. With a non-default port, people joining by IP type ip:port.",
+            "Usa este puerto y los 9 siguientes ({0}). Se aplica a la próxima sala o transmisión. Con un puerto no predeterminado, quien entra por IP escribe ip:puerto.",
+        },
+        ["Settings_PortInvalid"] = new[]
+        {
+            "Porta inválida. Use de 1024 a 65526, sem incluir a 47801 (descoberta de salas).",
+            "Invalid port. Use 1024 to 65526, without including 47801 (room discovery).",
+            "Puerto no válido. Usa de 1024 a 65526, sin incluir el 47801 (descubrimiento de salas).",
+        },
+        ["Settings_Firewall"] = new[] { "Liberar no Firewall do Windows", "Allow in Windows Firewall", "Permitir en el Firewall de Windows" },
+        ["Settings_FirewallHint"] = new[]
+        {
+            "Cria uma regra que libera conexões de entrada só para o LANShare (redes privadas e públicas). O Windows pede confirmação de administrador.",
+            "Creates a rule that allows incoming connections only for LANShare (private and public networks). Windows asks for administrator confirmation.",
+            "Crea una regla que permite conexiones entrantes solo para LANShare (redes privadas y públicas). Windows pide confirmación de administrador.",
+        },
+        ["Settings_FirewallOk"] = new[] { "Regra do LANShare ativa no Firewall.", "LANShare rule active in the firewall.", "Regla de LANShare activa en el firewall." },
+        ["Settings_FirewallMissing"] = new[] { "Ainda não há regra do LANShare no Firewall.", "There is no LANShare rule in the firewall yet.", "Todavía no hay una regla de LANShare en el firewall." },
+        ["Settings_FirewallFailed"] = new[] { "Não foi possível criar a regra.", "Could not create the rule.", "No se pudo crear la regla." },
+        ["Settings_FirewallCancelled"] = new[] { "Cancelado (o Windows não deu permissão).", "Cancelled (Windows did not grant permission).", "Cancelado (Windows no dio permiso)." },
+        ["Host_Ipv6Header"] = new[] { "Conexão direta (IPv6, sem VPN)", "Direct connection (IPv6, no VPN)", "Conexión directa (IPv6, sin VPN)" },
+        ["Host_Ipv6Copy"] = new[] { "Copiar", "Copy", "Copiar" },
+        ["Host_Ipv6Copied"] = new[] { "Copiado!", "Copied!", "¡Copiado!" },
+        ["Host_Ipv6Hint"] = new[]
+        {
+            "Para quem está fora da sua rede: a pessoa cola este endereço no campo de IP. O seu roteador precisa liberar as portas UDP {0} para este PC.",
+            "For people outside your network: they paste this address into the IP field. Your router must allow UDP ports {0} for this PC.",
+            "Para quien está fuera de tu red: pega esta dirección en el campo de IP. Tu router debe permitir los puertos UDP {0} para este PC.",
+        },
         ["Settings_Updates"] = new[] { "Atualizações", "Updates", "Actualizaciones" },
         ["Settings_AutoUpdate"] = new[] { "Verificar atualizações automaticamente", "Check for updates automatically", "Buscar actualizaciones automáticamente" },
         ["Settings_AutoUpdateHint"] = new[]
@@ -555,3 +590,4 @@ public sealed class TrExtension : MarkupExtension
 
     public override object ProvideValue(IServiceProvider serviceProvider) => Loc.T(Key);
 }
+

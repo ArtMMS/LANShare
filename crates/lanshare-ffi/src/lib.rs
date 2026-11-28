@@ -62,6 +62,17 @@ pub extern "C" fn lanshare_set_language(code: *const c_char) -> i32 {
     }
 }
 
+/// Porta da sala deste PC (UDP; as transmissões usam porta + 2 até porta + 9).
+/// Vale para a próxima sala aberta e as próximas transmissões.
+/// Retorna 1 se a porta foi aceita, 0 se não (fica a anterior).
+#[no_mangle]
+pub extern "C" fn lanshare_set_room_port(port: u32) -> i32 {
+    match u16::try_from(port) {
+        Ok(port) if lanshare_core::ports::set_room_port(port) => 1,
+        _ => 0,
+    }
+}
+
 // ───────────────────────────── Configurações ─────────────────────────────
 
 /// Nome de usuário salvo: {"username":"Ana"} ou {"username":null} (primeira abertura).
@@ -114,7 +125,8 @@ pub extern "C" fn lanshare_settings_set_username(name: *const c_char) -> *mut c_
 
 // ───────────────────────────── Host ─────────────────────────────
 
-/// Abre a sala. `config_json`: {"password":"..","max_clients":4,"room_name":".."} (tudo opcional).
+/// Abre a sala. `config_json`: {"password":"..","max_clients":4,"room_name":"..","port":47800}
+/// (tudo opcional; sem "port" = a de `lanshare_set_room_port`).
 /// Retorna JSON: {"ok":true} ou {"ok":false,"error":"..."}.
 #[no_mangle]
 pub extern "C" fn lanshare_host_start(config_json: *const c_char) -> *mut c_char {
@@ -1108,3 +1120,5 @@ mod tests {
         assert_eq!(lanshare_stream_stop(), 0);
     }
 }
+
+

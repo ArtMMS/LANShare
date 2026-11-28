@@ -20,12 +20,13 @@ use crate::registry::{ClientInfo, Registry};
 use crate::streams::{StreamDirectory, StreamSpot};
 use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
-    new_watch_ticket, read_message, write_message, Message, SfxFrame, UserInfo, DEFAULT_PORT,
+    new_watch_ticket, read_message, write_message, Message, SfxFrame, UserInfo,
     HOST_USER_ID, MAX_AVATAR_LEN, PROTOCOL_VERSION, REJECT_PASSWORD_TIMEOUT,
     REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL, REJECT_USE_QUIC, REJECT_WRONG_PASSWORD, StreamKind,
     StreamQuality,
     WATCH_NOT_STREAMING, WATCH_NO_TILE, WATCH_SELF,
 };
+use lanshare_core::ports;
 use lanshare_core::settings;
 use lanshare_core::sfx::{self, SfxCooldown, SfxInbox};
 use lanshare_net::{run_connection, ConnectionEvent, Link, Listener};
@@ -80,6 +81,8 @@ pub struct HostConfig {
     pub max_clients: Option<usize>,
     /// Nome da sala na lista de salas dos Clients. None = nome do computador.
     pub room_name: Option<String>,
+    /// Porta da sala (UDP). None = a deste PC (Configurações; padrão DEFAULT_PORT).
+    pub port: Option<u16>,
 }
 
 /// A transmissão do próprio Host: a captura/compressão e a porta onde os espectadores assistem.
@@ -312,17 +315,30 @@ impl HostEngine {
             .thread_name("lanshare-host")
             .build()?;
 
+        let port = config.port.unwrap_or_else(ports::room_port);
+        if !ports::is_valid(port) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} ({port})",
+                    tr("porta inválida", "invalid port", "puerto no válido")
+                ),
+            ));
+        }
+        // As transmissões do Host usam a faixa desta porta
+        ports::set_room_port(port);
+
         let (listener, legacy_listener) = {
             let _guard = runtime.enter();
-            let listener = Listener::bind_dual_stack(DEFAULT_PORT)?;
+            let listener = Listener::bind_dual_stack(port)?;
             // Só para avisar os Clients antigos; se a porta TCP estiver ocupada, a sala abre igual
-            let legacy = lanshare_net::transport::bind_tcp_dual_stack(DEFAULT_PORT)
-                .and_then(TcpListener::from_std);
+            let legacy =
+                lanshare_net::transport::bind_tcp_dual_stack(port).and_then(TcpListener::from_std);
             (listener, legacy)
         };
         let address = match listener.local_addr() {
-            Ok(local) if local.is_ipv6() => format!("[::]:{DEFAULT_PORT} (IPv4 + IPv6)"),
-            _ => format!("0.0.0.0:{DEFAULT_PORT}"),
+            Ok(local) if local.is_ipv6() => format!("[::]:{port} (IPv4 + IPv6)"),
+            _ => format!("0.0.0.0:{port}"),
         };
 
         let (event_tx, event_rx) = std_mpsc::channel();
@@ -374,8 +390,9 @@ impl HostEngine {
             has_password: password.is_some(),
             max_clients: config.max_clients,
             local_addresses: local_addresses(&events),
+            port,
             public_ipv6: crate::ipv6::public_ipv6()
-                .map(|ip| SocketAddr::new(IpAddr::V6(ip), DEFAULT_PORT).to_string()),
+                .map(|ip| SocketAddr::new(IpAddr::V6(ip), port).to_string()),
         });
 
         // Responde aos Clients que procuram salas na rede (UDP)
@@ -386,6 +403,7 @@ impl HostEngine {
                 name: room_name(config.room_name),
                 has_password: password.is_some(),
                 max_clients: config.max_clients,
+                port,
             },
         ));
 

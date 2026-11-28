@@ -227,6 +227,18 @@
                                     <TextBox x:Name="PasswordBox" PlaceholderText="{l:Tr Host_PasswordPlaceholder}" PasswordChar="●" />
                                     <Button x:Name="RoomButton" Content="{l:Tr Host_OpenRoom}" HorizontalAlignment="Stretch" />
 
+                                    <!-- Conexão direta pela internet: só com a sala aberta e se o PC tiver IPv6 público -->
+                                    <StackPanel x:Name="Ipv6Panel" Spacing="4" Margin="0,12,0,0" IsVisible="False">
+                                        <TextBlock Text="{l:Tr Host_Ipv6Header}" FontSize="11" Opacity="0.5" />
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock x:Name="Ipv6Text" FontSize="12" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <Button x:Name="Ipv6CopyButton" Grid.Column="1" Content="{l:Tr Host_Ipv6Copy}"
+                                                    Padding="10,3" Margin="6,0,0,0" />
+                                        </Grid>
+                                        <TextBlock x:Name="Ipv6Hint" FontSize="11" Opacity="0.5" TextWrapping="Wrap" />
+                                    </StackPanel>
+
                                     <TextBlock x:Name="HostUsersHeader" Text="{l:Tr Room_UsersHeader}" FontSize="11" Opacity="0.5"
                                                Margin="0,12,0,6" HorizontalAlignment="Left" />
                                 </StackPanel>
@@ -567,3 +579,5 @@
 
     </Grid>
 </Window>
+
+

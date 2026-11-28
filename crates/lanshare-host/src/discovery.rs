@@ -3,7 +3,7 @@
 use crate::events::EventSender;
 use crate::registry::Registry;
 use lanshare_core::discovery::{decode, encode, DiscoveryPacket, RoomInfo, DISCOVERY_PORT};
-use lanshare_core::protocol::{DEFAULT_PORT, PROTOCOL_VERSION};
+use lanshare_core::protocol::PROTOCOL_VERSION;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::UdpSocket;
 
@@ -12,6 +12,8 @@ pub struct RoomSettings {
     pub name: String,
     pub has_password: bool,
     pub max_clients: Option<usize>,
+    /// Porta da sala (a escolhida nas Configurações).
+    pub port: u16,
 }
 
 /// Fica ouvindo pedidos na porta UDP e responde com os dados atuais da sala.
@@ -54,7 +56,7 @@ pub async fn run_responder(registry: Registry, events: EventSender, settings: Ro
         let room = RoomInfo {
             room_id,
             name: settings.name.clone(),
-            port: DEFAULT_PORT,
+            port: settings.port,
             protocol_version: PROTOCOL_VERSION,
             has_password: settings.has_password,
             users: registry.users().len() as u32,
@@ -66,3 +68,4 @@ pub async fn run_responder(registry: Registry, events: EventSender, settings: Ro
             .await;
     }
 }
+

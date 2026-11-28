@@ -260,6 +260,32 @@
                                 </StackPanel>
                             </StackPanel>
                         </Border>
+
+                        <Border Classes="settingsCard">
+                            <StackPanel>
+                                <TextBlock Classes="cardHeader" Text="{l:Tr Settings_Connection}" />
+                                <Border Classes="divider" />
+
+                                <StackPanel Margin="16,12" Spacing="6">
+                                    <TextBlock Text="{l:Tr Settings_Port}" />
+                                    <Grid ColumnDefinitions="*,8,Auto">
+                                        <TextBox x:Name="PortBox" MaxLength="5" />
+                                        <Button x:Name="PortDefaultButton" Grid.Column="2"
+                                                Content="{l:Tr Settings_PortDefault}" />
+                                    </Grid>
+                                    <TextBlock x:Name="PortHint" Classes="hint" />
+                                </StackPanel>
+
+                                <Border Classes="divider" />
+
+                                <StackPanel Margin="16,12" Spacing="6">
+                                    <Button x:Name="FirewallButton" Content="{l:Tr Settings_Firewall}"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                                    <TextBlock Classes="hint" Text="{l:Tr Settings_FirewallHint}" />
+                                    <TextBlock x:Name="FirewallStatusText" Classes="hint" IsVisible="False" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- Apps que não transmitem som (largura inteira, recolhido: clicar no título abre) -->
@@ -348,3 +374,5 @@
         </DockPanel>
     </Border>
 </UserControl>
+
+

@@ -240,9 +240,9 @@ async fn open(addr: SocketAddr, ticket: &str) -> Result<Link, String> {
                 // Pela internet (IPv6), o mais comum é o roteador de quem transmite barrar a conexão
                 let hint = if addr.is_ipv6() {
                     tr(
-                        "O roteador dele pode estar bloqueando conexões da internet: ele precisa liberar as portas UDP 47800-47809 (firewall IPv6).",
-                        "Their router may be blocking connections from the internet: they need to allow UDP ports 47800-47809 (IPv6 firewall).",
-                        "Su router puede estar bloqueando conexiones desde internet: debe permitir los puertos UDP 47800-47809 (firewall IPv6).",
+                        "O roteador dele pode estar bloqueando conexões da internet: ele precisa liberar as portas UDP do LANShare (padrão 47800-47809, firewall IPv6).",
+                        "Their router may be blocking connections from the internet: they need to allow LANShare's UDP ports (default 47800-47809, IPv6 firewall).",
+                        "Su router puede estar bloqueando conexiones desde internet: debe permitir los puertos UDP de LANShare (por defecto 47800-47809, firewall IPv6).",
                     )
                 } else {
                     tr(

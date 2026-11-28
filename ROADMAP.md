@@ -219,18 +219,26 @@ Ping-Based Adaptive Bitrate
 Direct Connection (IPv6)
 - [x] Listen on IPv4 and IPv6 at the same time (dual-stack)
 - [x] Detect the Host's stable public IPv6 address (ignore temporary addresses)
-- [ ] Show and copy the Host's IPv6 address in the room
+- [x] Show and copy the Host's IPv6 address in the room
 - [x] Accept IPv6 addresses in manual connection (`[address]:port`)
 - [ ] Room discovery on the LAN over IPv6 (multicast)
-- [ ] Configurable connection port in Settings
-- [ ] Add the Windows Firewall rule for LANShare
+- [x] Configurable connection port in Settings
+- [x] Add the Windows Firewall rule for LANShare
 - [ ] Clear message when the Host cannot be reached (router blocking the port)
 - [x] Keep LAN / VPN (Radmin, Hamachi) working as before
 
 Internet Safety
-- [ ] Limit wrong password attempts per IP
+- [ ] Limit wrong password attempts on the room per IP [3 attempts - and show in the UI how many attempts are left]
+   - If the limit is reached, there will be needed to create another room
 - [ ] Warning when opening a room reachable from the internet
 - [ ] Keep the kick limit (blocked after 3 kicks) working with IPv6 addresses
+
+- [ ] Invite Links [ 2/5 ]
+   - [ ] Register the `lanshare://` protocol on Windows (current user, no admin needed)
+   - [ ] Single instance: if LANShare is already open, send the link to the running app
+   - [ ] "Copy invite link" button in UI for everyone in the room
+   - [ ] Web redirect page (lanshareapp.com/join) that opens the app or offers the download [ https://lanshareapp.com/ ]
+   - [ ] Ask for the password when the room is protected (never put the password in the link)
 
 ---
 
@@ -279,13 +287,6 @@ Internet Safety
       - No automatic room discovery (browsers can't do UDP broadcast) — join via QR code or typing the IP
       - Camera pauses if the tab goes to background or the screen is locked (OS restriction; fixed only in the native app)
       - No phone screen sharing (getDisplayMedia is not available on mobile browsers)
-
-- [ ] Invite Links [ 2/5 ]
-   - [ ] Register the `lanshare://` protocol on Windows (current user, no admin needed)
-   - [ ] Single instance: if LANShare is already open, send the link to the running app
-   - [ ] "Copy invite link" button in UI for everyone in the room
-   - [ ] Web redirect page (lanshareapp.com/join) that opens the app or offers the download
-   - [ ] Ask for the password when the room is protected (never put the password in the link)
 
 ---
 

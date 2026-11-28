@@ -42,6 +42,7 @@ pub fn run() -> io::Result<()> {
         password,
         max_clients: None, // sem limite (vai virar uma opção na GUI)
         room_name: None,
+        port: None, // a deste PC (padrão 47800)
     })?;
 
     let (input_tx, input_rx) = mpsc::channel::<Input>();
@@ -130,6 +131,7 @@ impl EventPrinter {
                 has_password,
                 max_clients,
                 local_addresses,
+                port,
                 public_ipv6,
             } => {
                 match max_clients {
@@ -149,7 +151,10 @@ impl EventPrinter {
                 }
                 if let Some(ipv6) = public_ipv6 {
                     println!("[host] Pela internet (IPv6, sem VPN): {ipv6}");
-                    println!("[host]   (o roteador precisa liberar UDP 47800-47809 para este PC)");
+                    println!(
+                        "[host]   (o roteador precisa liberar UDP {} para este PC)",
+                        lanshare_core::ports::range_text(*port)
+                    );
                 }
                 println!("[host] Ctrl+C para encerrar.");
             }

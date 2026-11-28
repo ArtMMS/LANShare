@@ -17,6 +17,9 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     private static extern int lanshare_set_language(IntPtr code);
 
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int lanshare_set_room_port(uint port);
+
     // ── Configurações ──
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -209,6 +212,11 @@ internal static class NativeMethods
         try { return lanshare_set_language(ptr) != 0; }
         finally { Marshal.FreeCoTaskMem(ptr); }
     }
+
+    /// Porta da sala deste PC (as transmissões usam as 9 seguintes). false = porta inválida
+    /// (o motor continua com a anterior).
+    public static bool SetRoomPort(int port) =>
+        port is > 0 and <= 65535 && lanshare_set_room_port((uint)port) != 0;
 
     /// Lê um texto alocado pelo Rust e o libera. Null se o ponteiro for nulo.
     private static string? TakeString(IntPtr ptr)
@@ -669,3 +677,5 @@ internal sealed record CameraDeviceInfo(string Id, string Name);
 
 /// Um formato que a câmera entrega (FPS já arredondado).
 internal sealed record CameraModeInfo(int Width, int Height, int Fps, string Format);
+
+

@@ -16,9 +16,9 @@ use crate::events::StreamEvents;
 use crate::sink::{Congestion, StreamSink};
 use lanshare_core::protocol::{
     read_message, ticket_looks_valid, write_message, AudioFrame, Message, VideoFrame,
-    PROTOCOL_VERSION, REJECT_INVALID_TICKET, REJECT_PROTOCOL_MISMATCH, STREAM_PORT_FIRST,
-    STREAM_PORT_LAST, WATCH_TICKET_TTL,
+    PROTOCOL_VERSION, REJECT_INVALID_TICKET, REJECT_PROTOCOL_MISMATCH, WATCH_TICKET_TTL,
 };
+use lanshare_core::ports;
 use lanshare_net::{run_connection, ConnectionEvent, Link, Listener, RttProbe};
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -225,7 +225,7 @@ pub struct StreamServer {
 }
 
 impl StreamServer {
-    /// Abre a porta (a primeira livre entre STREAM_PORT_FIRST e STREAM_PORT_LAST, em IPv4 e IPv6)
+    /// Abre a porta (a primeira livre na faixa das transmissões deste PC, em IPv4 e IPv6)
     /// e começa a aceitar espectadores. `runtime`: o runtime do tokio de quem transmite.
     pub fn start(runtime: &Handle, events: StreamEvents) -> io::Result<Self> {
         let _guard = runtime.enter();
@@ -387,7 +387,7 @@ impl StreamSink for StreamServer {
 
 /// A primeira porta fixa livre; todas ocupadas (ex.: dois LANShare no mesmo PC) = o Windows escolhe.
 fn bind_stream_port() -> io::Result<Listener> {
-    for port in STREAM_PORT_FIRST..=STREAM_PORT_LAST {
+    for port in ports::stream_ports() {
         if let Ok(listener) = Listener::bind_dual_stack(port) {
             return Ok(listener);
         }

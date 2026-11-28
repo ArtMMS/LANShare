@@ -33,6 +33,7 @@ public partial class MainWindow
             ApplyStreamDefaults();
             ApplyAudioOutput();
             ApplyAudioExclusions();
+            NativeMethods.SetRoomPort(_preferences.ConnectionPort); // vale para a próxima sala/transmissão
         };
         _settingsView.RestartRequested += (_, _) => RestartForLanguage();
 
@@ -159,3 +160,5 @@ public partial class MainWindow
         _ => _preferences.SoundOnUserJoinLeave,
     };
 }
+
+
