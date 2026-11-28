@@ -1,16 +1,26 @@
 //! Laço de uma conexão já aceita: Ping/Pong, Bye, mensagens e detecção de desconexão.
 //! A conexão é um `Link` QUIC (transport.rs); o formato das mensagens é o mesmo de antes.
+//! Vídeo e som não vão pelo stream confiável: saem e chegam por media.rs, e o programa
+//! continua recebendo `Message::Video`/`Message::Audio` como antes (já em ordem).
 
 use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
     read_message, write_message, Message, HEARTBEAT_INTERVAL, HEARTBEAT_TIMEOUT,
 };
+use crate::media::{self, Arrival, AudioOrder, MediaReceiver, MediaSender, VideoReorder};
 use crate::transport::Link;
 use std::fmt;
 use std::io;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
-use tokio::time::interval;
+use tokio::time::{interval, MissedTickBehavior};
+
+/// De quanto em quanto tempo confere se um quadro de vídeo que falta já deve ser dado por perdido.
+const MEDIA_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Intervalo mínimo entre dois pedidos de keyframe (e, parado esperando, de quanto em quanto pede de novo).
+const KEYFRAME_REQUEST_INTERVAL: Duration = Duration::from_millis(500);
+const KEYFRAME_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Os quatro jeitos de uma conexão acabar.
 #[derive(Debug)]
@@ -108,7 +118,18 @@ pub async fn run_connection<F>(
 where
     F: FnMut(ConnectionEvent),
 {
+    let connection = link.connection().clone();
     let (mut read_half, mut write_half) = tokio::io::split(link);
+
+    // Vídeo e som por fora do stream confiável
+    let mut media_out = MediaSender::new(connection.clone());
+    let (media_tx, mut media_rx) = mpsc::unbounded_channel::<Arrival>();
+    let _media_in = MediaReceiver::start(connection.clone(), media_tx);
+    let mut video_order = VideoReorder::default();
+    let mut audio_order = AudioOrder::default();
+    let mut last_keyframe_request: Option<Instant> = None;
+    let mut media_ticker = interval(MEDIA_CHECK_INTERVAL);
+    media_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     // Uma tarefa só para ler; ela entrega o que chega por este canal.
     let (tx, mut rx) = mpsc::channel::<io::Result<Message>>(16);
@@ -127,9 +148,10 @@ where
     let mut next_id: u64 = 0;
     let mut pending_ping: Option<(u64, Instant)> = None;
     let mut outgoing_closed = false;
+    let mut media_closed = false;
 
     let reason = loop {
-        // select! espera as quatro coisas abaixo e executa a que acontecer primeiro.
+        // select! espera as coisas abaixo e executa a que acontecer primeiro.
         tokio::select! {
             // 1) Chegou algo do outro lado (ou a leitura falhou)
             incoming = rx.recv() => match incoming {
@@ -172,6 +194,16 @@ where
 
             // 3) O programa quer enviar uma mensagem ao outro lado
             outgoing_msg = outgoing.recv(), if !outgoing_closed => match outgoing_msg {
+                // Vídeo: cada quadro no seu stream (em segundo plano, não segura o laço)
+                Some(Message::Video(frame)) => media_out.send_video(frame),
+                // Som: num datagrama; se não couber, vai pelo stream confiável
+                Some(Message::Audio(frame)) => {
+                    if let Some(frame) = media_out.send_audio(frame) {
+                        if let Err(e) = write_message(&mut write_half, &Message::Audio(frame)).await {
+                            break DisconnectReason::ConnectionLost(e);
+                        }
+                    }
+                }
                 Some(message) => {
                     if let Err(e) = write_message(&mut write_half, &message).await {
                         break DisconnectReason::ConnectionLost(e);
@@ -181,7 +213,52 @@ where
                 None => outgoing_closed = true,
             },
 
-            // 4) O programa está sendo encerrado: avisa com Bye
+            // 4) Chegou vídeo ou som por fora do stream confiável: põe em ordem e entrega
+            arrival = media_rx.recv(), if !media_closed => {
+                last_received = Instant::now();
+                let now = Instant::now();
+                match arrival {
+                    Some(Arrival::Video(seq, frame)) => {
+                        for frame in video_order.push(seq, Some(frame), now) {
+                            on_event(ConnectionEvent::Message(Message::Video(frame)));
+                        }
+                    }
+                    Some(Arrival::VideoLost(seq)) => {
+                        for frame in video_order.push(seq, None, now) {
+                            on_event(ConnectionEvent::Message(Message::Video(frame)));
+                        }
+                    }
+                    Some(Arrival::Audio(seq, frame)) => {
+                        for frame in audio_order.push(seq, frame) {
+                            on_event(ConnectionEvent::Message(Message::Audio(frame)));
+                        }
+                    }
+                    // As tarefas de recepção acabaram (a conexão fechou): desliga esta opção
+                    None => media_closed = true,
+                }
+            },
+
+            // 5) Um quadro que falta demais é dado por perdido; perdeu algo = pede keyframe
+            _ = media_ticker.tick() => {
+                let now = Instant::now();
+                for frame in video_order.poll(now, media::gap_wait(connection.rtt())) {
+                    on_event(ConnectionEvent::Message(Message::Video(frame)));
+                }
+
+                let since_last = last_keyframe_request.map(|at| now.duration_since(at));
+                let lost = video_order.take_lost();
+                let request = (lost && since_last.map_or(true, |t| t >= KEYFRAME_REQUEST_INTERVAL))
+                    || (video_order.waiting_keyframe()
+                        && since_last.map_or(true, |t| t >= KEYFRAME_RETRY_INTERVAL));
+                if request {
+                    last_keyframe_request = Some(now);
+                    if let Err(e) = write_message(&mut write_half, &Message::KeyframeRequest).await {
+                        break DisconnectReason::ConnectionLost(e);
+                    }
+                }
+            },
+
+            // 6) O programa está sendo encerrado: avisa com Bye
             _ = shutdown.changed() => {
                 let _ = write_message(&mut write_half, &Message::Bye).await;
                 break DisconnectReason::LocalExit;

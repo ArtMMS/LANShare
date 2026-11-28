@@ -11,3 +11,4 @@ tokio = { workspace = true }
 quinn = { workspace = true }
 rustls = { workspace = true }
 rcgen = { workspace = true }
+bytes = "1"

@@ -409,6 +409,7 @@ dependencies = [
 name = "lanshare-net"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "lanshare-core",
  "quinn",
  "rcgen",

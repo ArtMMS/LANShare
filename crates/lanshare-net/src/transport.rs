@@ -2,7 +2,7 @@
 //!
 //! Cada conexão (sala ou transmissão) tem um stream bidirecional confiável, que se comporta como
 //! o TCP de antes: `Link` implementa AsyncRead/AsyncWrite, então read_message/write_message
-//! continuam iguais.
+//! continuam iguais. O vídeo e o som vão por fora (streams descartáveis e datagramas: media.rs).
 //!
 //! Quem abre a porta (Host ou transmissor) gera um certificado autoassinado ao abrir o app.
 //! Quem conecta aceita qualquer certificado: o tráfego fica criptografado, mas ainda não há
@@ -47,7 +47,14 @@ const SEND_WINDOW: u64 = 1024 * 1024;
 /// Quanto um stream pode receber sem o programa ler (um keyframe grande cabe com folga).
 const STREAM_RECEIVE_WINDOW: u32 = 4 * 1024 * 1024;
 
-/// Uma conexão QUIC com o seu stream confiável. Ao ser descartada, termina o envio,
+/// Streams de vídeo abertos ao mesmo tempo (um por quadro; os velhos são fechados em ~1 s).
+const MAX_VIDEO_STREAMS: u32 = 512;
+
+/// Prioridade do stream confiável: sala, Ping/Pong e pedidos passam na frente do vídeo.
+const CONTROL_PRIORITY: i32 = i32::MAX;
+
+/// Uma conexão QUIC com o seu stream confiável (o vídeo e o som de uma transmissão vão por
+/// fora dele: media.rs). Ao ser descartada, termina o envio,
 /// espera o outro lado confirmar e fecha.
 pub struct Link {
     endpoint: Endpoint,
@@ -63,6 +70,7 @@ impl Link {
         send: quinn::SendStream,
         recv: quinn::RecvStream,
     ) -> Self {
+        let _ = send.set_priority(CONTROL_PRIORITY);
         Self {
             endpoint,
             connection,
@@ -243,6 +251,8 @@ fn transport_config() -> TransportConfig {
     config.max_idle_timeout(IdleTimeout::try_from(IDLE_TIMEOUT).ok());
     config.send_window(SEND_WINDOW);
     config.stream_receive_window(VarInt::from_u32(STREAM_RECEIVE_WINDOW));
+    config.max_concurrent_uni_streams(VarInt::from_u32(MAX_VIDEO_STREAMS));
+    config.datagram_send_buffer_size(crate::media::DATAGRAM_SEND_BUFFER);
     config
 }
 

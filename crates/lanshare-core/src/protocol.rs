@@ -19,6 +19,14 @@
 //! v14: as conexões são QUIC (UDP, criptografadas com TLS 1.3) em vez de TCP. O formato acima vai
 //! no stream confiável de cada conexão; as portas (`port`, `tile_port`, DEFAULT_PORT) são UDP.
 //! O Host ainda escuta TCP na DEFAULT_PORT só para responder "versão incompatível" a Clients antigos.
+//!
+//! Na conexão de transmissão, o vídeo e o som não vão pelo stream confiável (quem atrasa não
+//! segura o resto):
+//! - vídeo: cada quadro num stream QUIC unidirecional próprio, que pode ser abandonado:
+//!   [8 bytes: número do quadro][1 byte: keyframe][8 bytes: timestamp em µs][bytes H.264]
+//! - som: cada pacote num datagrama QUIC (pode se perder):
+//!   [4 bytes: número do pacote][8 bytes: timestamp em µs][bytes Opus]
+//! Se o espectador perde um quadro, ele pede um keyframe novo (KeyframeRequest).
 
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
@@ -105,7 +113,7 @@ const KIND_SFX: u8 = 3;
 const MAX_JSON_SIZE: usize = 1024 * 1024;
 
 /// Tamanho máximo dos bytes de vídeo de um pacote (8 MiB).
-const MAX_VIDEO_SIZE: usize = 8 * 1024 * 1024;
+pub const MAX_VIDEO_SIZE: usize = 8 * 1024 * 1024;
 
 /// Cabeçalho do vídeo: 1 byte (keyframe) + 8 bytes (timestamp).
 const VIDEO_HEADER_SIZE: usize = 9;
@@ -115,6 +123,15 @@ const MAX_AUDIO_SIZE: usize = 64 * 1024;
 
 /// Cabeçalho do áudio: 8 bytes (timestamp).
 const AUDIO_HEADER_SIZE: usize = 8;
+
+/// Cabeçalho de um quadro de vídeo no stream próprio: número (8) + keyframe (1) + timestamp (8).
+pub const VIDEO_UNIT_HEADER_SIZE: usize = 17;
+
+/// Cabeçalho de um pacote de som no datagrama: número (4) + timestamp (8).
+const AUDIO_DATAGRAM_HEADER_SIZE: usize = 12;
+
+/// Duração de um pacote de som (Opus, 20 ms).
+pub const AUDIO_PACKET_US: u64 = 20_000;
 
 /// Maior efeito sonoro aceito: 10,4 s em pacotes Opus de 20 ms.
 pub const MAX_SFX_PACKETS: usize = 520;
@@ -145,6 +162,20 @@ pub struct VideoFrame {
     /// Bytes H.264 (compartilhados entre os espectadores, sem copiar).
     pub data: Arc<Vec<u8>>,
     queue_ticket: QueueTicket,
+}
+
+impl AudioFrame {
+    /// Marca de "pacote perdido" (sem bytes): o player preenche o buraco (Opus PLC).
+    pub fn lost(timestamp_us: u64) -> Self {
+        Self {
+            timestamp_us,
+            data: Arc::new(Vec::new()),
+        }
+    }
+
+    pub fn is_lost(&self) -> bool {
+        self.data.is_empty()
+    }
 }
 
 impl VideoFrame {
@@ -347,6 +378,9 @@ pub enum Message {
     /// Transmissor -> espectador: parei de transmitir (a conexão vai ser encerrada).
     StreamStopped,
 
+    /// Espectador -> transmissor: perdi um quadro; mande um keyframe para eu voltar a decodificar.
+    KeyframeRequest,
+
     // ───────────── Nas duas conexões ─────────────
 
     /// "Você está aí?" O outro lado responde com um Pong do mesmo id.
@@ -501,6 +535,54 @@ where
     writer.flush().await?;
 
     Ok(())
+}
+
+/// Cabeçalho de um quadro de vídeo no stream próprio (os bytes H.264 vão logo depois).
+pub fn encode_video_unit_header(seq: u64, frame: &VideoFrame) -> [u8; VIDEO_UNIT_HEADER_SIZE] {
+    let mut header = [0u8; VIDEO_UNIT_HEADER_SIZE];
+    header[..8].copy_from_slice(&seq.to_be_bytes());
+    header[8] = frame.keyframe as u8;
+    header[9..].copy_from_slice(&frame.timestamp_us.to_be_bytes());
+    header
+}
+
+/// Lê o cabeçalho de um quadro de vídeo: (número, keyframe, timestamp).
+pub fn decode_video_unit_header(header: &[u8; VIDEO_UNIT_HEADER_SIZE]) -> (u64, bool, u64) {
+    let mut seq = [0u8; 8];
+    seq.copy_from_slice(&header[..8]);
+    let mut timestamp = [0u8; 8];
+    timestamp.copy_from_slice(&header[9..]);
+    (u64::from_be_bytes(seq), header[8] != 0, u64::from_be_bytes(timestamp))
+}
+
+/// Um pacote de som num datagrama.
+pub fn encode_audio_datagram(seq: u32, frame: &AudioFrame) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(AUDIO_DATAGRAM_HEADER_SIZE + frame.data.len());
+    bytes.extend_from_slice(&seq.to_be_bytes());
+    bytes.extend_from_slice(&frame.timestamp_us.to_be_bytes());
+    bytes.extend_from_slice(&frame.data);
+    bytes
+}
+
+/// Lê um datagrama de som. None = lixo (curto demais, vazio ou grande demais).
+pub fn decode_audio_datagram(bytes: &[u8]) -> Option<(u32, AudioFrame)> {
+    if bytes.len() <= AUDIO_DATAGRAM_HEADER_SIZE
+        || bytes.len() - AUDIO_DATAGRAM_HEADER_SIZE > MAX_AUDIO_SIZE
+    {
+        return None;
+    }
+    let mut seq = [0u8; 4];
+    seq.copy_from_slice(&bytes[..4]);
+    let mut timestamp = [0u8; 8];
+    timestamp.copy_from_slice(&bytes[4..12]);
+
+    Some((
+        u32::from_be_bytes(seq),
+        AudioFrame {
+            timestamp_us: u64::from_be_bytes(timestamp),
+            data: Arc::new(bytes[AUDIO_DATAGRAM_HEADER_SIZE..].to_vec()),
+        },
+    ))
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -809,6 +891,7 @@ mod tests {
             },
             Message::WatchAccepted,
             Message::StreamStopped,
+            Message::KeyframeRequest,
             Message::Ping { id: 7 },
             Message::Pong { id: 7 },
             Message::Bye,
@@ -830,6 +913,25 @@ mod tests {
             let recebida = read_message(&mut b).await.unwrap();
             assert_eq!(enviada, recebida);
         }
+    }
+
+    // Quadro de vídeo e datagrama de som: o que sai é o que volta.
+    #[test]
+    fn video_e_som_fora_do_stream_voltam_iguais() {
+        let frame = VideoFrame::new(true, 123_456, Arc::new(vec![1, 2, 3]));
+        let header = encode_video_unit_header(42, &frame);
+        assert_eq!(decode_video_unit_header(&header), (42, true, 123_456));
+
+        let audio = AudioFrame {
+            timestamp_us: 20_000,
+            data: Arc::new(vec![0xFC, 0xFF]),
+        };
+        let bytes = encode_audio_datagram(7, &audio);
+        assert_eq!(decode_audio_datagram(&bytes), Some((7, audio)));
+
+        // Curto demais ou sem som: recusado
+        assert_eq!(decode_audio_datagram(&bytes[..12]), None);
+        assert_eq!(decode_audio_datagram(&[1, 2, 3]), None);
     }
 
     // Um Welcome de um Host antigo (sem host_name) ainda é entendido.

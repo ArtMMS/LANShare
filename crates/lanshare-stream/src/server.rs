@@ -3,6 +3,8 @@
 //! 1. O Host avisa quem vai chegar: `allow_viewer(id, ingresso)`.
 //! 2. O espectador conecta e manda WatchHello com o ingresso (vale uma vez, por WATCH_TICKET_TTL).
 //! 3. Aceito: WatchAccepted, e depois Video/Audio pela mesma conexão (com Ping/Pong e Bye).
+//!    O vídeo e o som vão por fora do stream confiável (lanshare-net/media.rs); se o espectador
+//!    perder um quadro, ele manda KeyframeRequest.
 //!
 //! É o StreamSink da transmissão: cada espectador tem a própria fila (quem atrasa perde vídeo,
 //! nunca som) e só começa a receber num keyframe. O tamanho das filas também diz ao bitrate
@@ -16,7 +18,7 @@ use lanshare_core::protocol::{
     read_message, ticket_looks_valid, write_message, AudioFrame, Message, VideoFrame,
     PROTOCOL_VERSION, REJECT_INVALID_TICKET, REJECT_PROTOCOL_MISMATCH, WATCH_TICKET_TTL,
 };
-use lanshare_net::{run_connection, Link, Listener};
+use lanshare_net::{run_connection, ConnectionEvent, Link, Listener};
 use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -36,6 +38,10 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Tempo para o StreamStopped chegar aos espectadores antes de fechar as conexões.
 const STOP_GRACE: Duration = Duration::from_millis(300);
+
+/// Intervalo mínimo entre dois keyframes pedidos por espectadores que perderam quadros
+/// (vários pedindo juntos geram um keyframe só; keyframe demais pesa na rede).
+const KEYFRAME_REQUEST_COOLDOWN: Duration = Duration::from_millis(500);
 
 /// Um espectador conectado.
 struct Viewer {
@@ -61,6 +67,8 @@ struct Inner {
     viewers: Mutex<HashMap<u64, Viewer>>,
     next_connection: AtomicU64,
     keyframe_requested: AtomicBool,
+    /// Último keyframe pedido por perda de quadro (limita os pedidos).
+    last_loss_keyframe: Mutex<Option<Instant>>,
     closed: AtomicBool,
     /// Para o laço que aceita conexões.
     shutdown: watch::Sender<bool>,
@@ -108,6 +116,16 @@ impl Inner {
         connection
     }
 
+    /// Um espectador perdeu um quadro: pede um keyframe (no máximo um a cada KEYFRAME_REQUEST_COOLDOWN).
+    fn loss_keyframe_request(&self) {
+        let mut last = self.last_loss_keyframe.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|at| at.elapsed() < KEYFRAME_REQUEST_COOLDOWN) {
+            return;
+        }
+        *last = Some(Instant::now());
+        self.keyframe_requested.store(true, Ordering::Relaxed);
+    }
+
     /// Tira o espectador da lista, se ainda for esta conexão.
     fn remove_viewer(&self, viewer_id: u64, connection: u64) {
         let mut viewers = self.lock_viewers();
@@ -140,6 +158,7 @@ impl StreamServer {
             viewers: Mutex::new(HashMap::new()),
             next_connection: AtomicU64::new(1),
             keyframe_requested: AtomicBool::new(false),
+            last_loss_keyframe: Mutex::new(None),
             closed: AtomicBool::new(false),
             shutdown,
         });
@@ -266,7 +285,8 @@ impl StreamSink for StreamServer {
     }
 
     fn send_audio(&self, timestamp_us: u64, data: Arc<Vec<u8>>) {
-        // O som é pequeno e nunca é descartado: um buraco no som incomoda mais que um frame perdido
+        // Aqui o som nunca é descartado (um buraco incomoda mais que um frame perdido).
+        // Na rede ele vai em datagrama: se um se perder, o player preenche o buraco
         for viewer in self.inner.lock_viewers().values() {
             let _ = viewer.tx.send(Message::Audio(AudioFrame {
                 timestamp_us,
@@ -333,8 +353,14 @@ async fn handle_viewer(mut stream: Link, addr: SocketAddr, inner: Arc<Inner>) {
     }
     inner.events.debug(format!("espectador #{viewer_id} conectado ({addr})"));
 
-    // O espectador só manda Ping/Pong/Bye: não há mensagens para tratar
-    let reason = run_connection(stream, stop_rx, rx, |_| {}).await;
+    // Além de Ping/Pong/Bye, o espectador só manda pedidos de keyframe
+    let requests = inner.clone();
+    let reason = run_connection(stream, stop_rx, rx, move |event| {
+        if let ConnectionEvent::Message(Message::KeyframeRequest) = event {
+            requests.loss_keyframe_request();
+        }
+    })
+    .await;
 
     inner.remove_viewer(viewer_id, connection);
     inner.events.debug(format!("espectador #{viewer_id} saiu: {reason}"));
@@ -396,27 +422,42 @@ mod tests {
         assert!(server.allow_viewer(7, ticket.clone()));
 
         runtime.block_on(async {
-            let (mut stream, reply) = connect(server.port(), &ticket).await;
+            let (stream, reply) = connect(server.port(), &ticket).await;
             assert_eq!(reply, Message::WatchAccepted);
             assert!(server.has_viewers());
             assert_eq!(server.viewers(), vec![7]);
             assert!(server.take_keyframe_request()); // quem entra pede keyframe
+
+            // O vídeo e o som chegam por fora do stream confiável: quem assiste usa o run_connection
+            let (received_tx, mut received) = mpsc::unbounded_channel();
+            let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+            let (_out_tx, out_rx) = mpsc::unbounded_channel();
+            let viewer = tokio::spawn(run_connection(stream, shutdown_rx, out_rx, move |event| {
+                if let ConnectionEvent::Message(message) = event {
+                    let _ = received_tx.send(message);
+                }
+            }));
 
             // Antes do primeiro keyframe nada é enviado
             server.send_video(false, 1, Arc::new(vec![1]));
             server.send_video(true, 2, Arc::new(vec![2]));
             server.send_audio(3, Arc::new(vec![3]));
 
-            match next_message(&mut stream).await {
-                Some(Message::Video(frame)) => {
-                    assert!(frame.keyframe);
-                    assert_eq!(frame.timestamp_us, 2);
+            let mut got_video = false;
+            let mut got_audio = false;
+            while !(got_video && got_audio) {
+                match timeout(Duration::from_secs(5), received.recv()).await {
+                    Ok(Some(Message::Video(frame))) => {
+                        assert!(frame.keyframe);
+                        assert_eq!(frame.timestamp_us, 2);
+                        got_video = true;
+                    }
+                    Ok(Some(Message::Audio(frame))) => {
+                        assert_eq!(frame.timestamp_us, 3);
+                        got_audio = true;
+                    }
+                    outra => panic!("esperava video e audio, veio {outra:?}"),
                 }
-                outra => panic!("esperava o keyframe, veio {outra:?}"),
-            }
-            match next_message(&mut stream).await {
-                Some(Message::Audio(frame)) => assert_eq!(frame.timestamp_us, 3),
-                outra => panic!("esperava o audio, veio {outra:?}"),
             }
 
             // A fila chegou a ter pelo menos 1 imagem; a segunda pergunta já vem zerada
@@ -427,10 +468,14 @@ mod tests {
             let (_other, reply) = connect(server.port(), &ticket).await;
             assert!(is_rejected_ticket(&reply));
 
-            // Parar avisa quem assiste
+            // Parar avisa quem assiste e encerra a conexão
             server.stop();
-            assert_eq!(next_message(&mut stream).await, Some(Message::StreamStopped));
-            assert_eq!(next_message(&mut stream).await, None);
+            match timeout(Duration::from_secs(5), received.recv()).await {
+                Ok(Some(Message::StreamStopped)) => {}
+                outra => panic!("esperava o StreamStopped, veio {outra:?}"),
+            }
+            let reason = timeout(Duration::from_secs(5), viewer).await.unwrap().unwrap();
+            assert!(matches!(reason, lanshare_net::DisconnectReason::PeerLeft));
         });
     }
 
@@ -453,6 +498,20 @@ mod tests {
             assert!(!server.has_viewers());
             assert_eq!(next_message(&mut stream).await, None); // a conexão foi encerrada
         });
+
+        server.stop();
+    }
+
+    #[test]
+    fn pedido_de_keyframe_tem_limite() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let server = new_server(&runtime);
+
+        server.inner.loss_keyframe_request();
+        assert!(server.take_keyframe_request());
+        // Logo em seguida: ignorado (limite)
+        server.inner.loss_keyframe_request();
+        assert!(!server.take_keyframe_request());
 
         server.stop();
     }

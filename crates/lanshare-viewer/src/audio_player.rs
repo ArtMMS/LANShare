@@ -41,6 +41,9 @@ const QUEUE_SIZE: usize = 50;
 /// Maior pacote Opus decodificado: 120 ms de estéreo.
 const MAX_DECODED_SAMPLES: usize = 5760 * CHANNELS;
 
+/// Um pacote perdido na rede é preenchido com 20 ms (o tamanho dos pacotes de quem transmite).
+const CONCEALED_SAMPLES: usize = 960 * CHANNELS;
+
 /// Buffer do Windows, em unidades de 100 ns (50 ms).
 const BUFFER_HNS: i64 = 500_000;
 
@@ -289,6 +292,13 @@ fn run(
 }
 
 fn decode_into(decoder: &mut Decoder, frame: &AudioFrame, pcm: &mut [i16], queue: &mut PlaybackQueue) {
+    // Pacote perdido na rede (sem bytes): o Opus inventa 20 ms parecidos com o som de antes (PLC)
+    let pcm = if frame.is_lost() {
+        &mut pcm[..CONCEALED_SAMPLES]
+    } else {
+        pcm
+    };
+
     match decoder.decode(&frame.data, pcm, false) {
         Ok(frames) => queue.push(frame.timestamp_us, &pcm[..frames * CHANNELS]),
         Err(_) => {
