@@ -63,6 +63,10 @@ internal sealed class AppPreferences
 
     public const int DefaultConnectionPort = 47800;
 
+    /// Tipo de conexão da sala: false = via LAN (rede local, Radmin, Hamachi...); true = IPv6
+    /// (direto pela internet, sem VPN). Começa na LAN, que não abre a sala para a internet.
+    public bool HostUseIpv6 { get; set; }
+
     /// Câmera escolhida em Configurações -> Câmera (o id do Windows). Null = a primeira do PC.
     public string? CameraDeviceId { get; set; }
 

@@ -15,6 +15,7 @@
 
 use crate::discovery::{self, RoomSettings};
 use crate::events::{EventSender, HostEvent, LocalAddress, UserEntry};
+use crate::guard::{AddressGuard, MAX_PASSWORD_ATTEMPTS};
 use crate::kick::Kicker;
 use crate::registry::{ClientInfo, Registry};
 use crate::streams::{StreamDirectory, StreamSpot};
@@ -22,7 +23,8 @@ use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
     new_watch_ticket, read_message, write_message, Message, SfxFrame, UserInfo,
     HOST_USER_ID, MAX_AVATAR_LEN, PROTOCOL_VERSION, REJECT_PASSWORD_TIMEOUT,
-    REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL, REJECT_USE_QUIC, REJECT_WRONG_PASSWORD, StreamKind,
+    REJECT_BANNED, REJECT_PASSWORD_LOCKED, REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL,
+    REJECT_USE_QUIC, StreamKind,
     StreamQuality,
     WATCH_NOT_STREAMING, WATCH_NO_TILE, WATCH_SELF,
 };
@@ -49,9 +51,6 @@ use tokio::time::timeout;
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::{oneshot, watch};
-
-/// Tentativas de senha por conexão.
-const MAX_PASSWORD_ATTEMPTS: u32 = 3;
 
 /// Tempo que o Client tem para responder com a senha.
 const PASSWORD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -83,6 +82,9 @@ pub struct HostConfig {
     pub room_name: Option<String>,
     /// Porta da sala (UDP). None = a deste PC (Configurações; padrão DEFAULT_PORT).
     pub port: Option<u16>,
+    /// true = conexão IPv6 (IPv4 e IPv6: dá para entrar direto pela internet);
+    /// false = conexão via LAN (só IPv4: rede local, Radmin, Hamachi...).
+    pub ipv6: bool,
 }
 
 /// A transmissão do próprio Host: a captura/compressão e a porta onde os espectadores assistem.
@@ -104,6 +106,8 @@ impl HostStream {
 struct Shared {
     registry: Registry,
     kicker: Kicker,
+    /// Senhas erradas e expulsões por endereço (zera quando outra sala é criada).
+    guard: AddressGuard,
     password: Option<Arc<String>>,
     events: EventSender,
     /// Nome de usuário do Host, mostrado na lista de usuários dos Clients.
@@ -325,16 +329,26 @@ impl HostEngine {
                 ),
             ));
         }
-        // As transmissões do Host usam a faixa desta porta
+        // As transmissões do Host usam a faixa desta porta (e o IPv6 só na conexão IPv6)
         ports::set_room_port(port);
+        ports::set_ipv6(config.ipv6);
 
         let (listener, legacy_listener) = {
             let _guard = runtime.enter();
-            let listener = Listener::bind_dual_stack(port)?;
             // Só para avisar os Clients antigos; se a porta TCP estiver ocupada, a sala abre igual
-            let legacy =
-                lanshare_net::transport::bind_tcp_dual_stack(port).and_then(TcpListener::from_std);
-            (listener, legacy)
+            if config.ipv6 {
+                let listener = Listener::bind_dual_stack(port)?;
+                let legacy = lanshare_net::transport::bind_tcp_dual_stack(port)
+                    .and_then(TcpListener::from_std);
+                (listener, legacy)
+            } else {
+                let any_v4: SocketAddr = (std::net::Ipv4Addr::UNSPECIFIED, port).into();
+                let listener = Listener::bind(any_v4)?;
+                let legacy = std::net::TcpListener::bind(any_v4)
+                    .and_then(|l| l.set_nonblocking(true).map(|_| l))
+                    .and_then(TcpListener::from_std);
+                (listener, legacy)
+            }
         };
         let address = match listener.local_addr() {
             Ok(local) if local.is_ipv6() => format!("[::]:{port} (IPv4 + IPv6)"),
@@ -367,6 +381,7 @@ impl HostEngine {
         let shared = Shared {
             registry: registry.clone(),
             kicker: kicker.clone(),
+            guard: AddressGuard::default(),
             password: password.clone(),
             events: events.clone(),
             host_name: Arc::new(host_display_name()),
@@ -391,7 +406,12 @@ impl HostEngine {
             max_clients: config.max_clients,
             local_addresses: local_addresses(&events),
             port,
-            public_ipv6: crate::ipv6::public_ipv6()
+            ipv6: config.ipv6,
+            // Só na conexão IPv6 (via LAN, a sala nem escuta em IPv6)
+            public_ipv6: config
+                .ipv6
+                .then(crate::ipv6::public_ipv6)
+                .flatten()
                 .map(|ip| SocketAddr::new(IpAddr::V6(ip), port).to_string()),
         });
 
@@ -545,6 +565,20 @@ impl HostEngine {
                 "{} (#{id}) {}",
                 target.name,
                 tr("já está saindo.", "is already leaving.", "ya está saliendo.")
+            ));
+        }
+
+        // A terceira expulsão do mesmo endereço bloqueia ele nesta sala
+        if self.shared.guard.kicked(target.addr.ip()) {
+            self.events.info(format!(
+                "{} ({}) {}",
+                target.name,
+                target.addr.ip(),
+                tr(
+                    "foi expulso 3 vezes e não pode mais entrar nesta sala.",
+                    "was kicked 3 times and can no longer join this room.",
+                    "fue expulsado 3 veces y ya no puede entrar en esta sala."
+                )
             ));
         }
 
@@ -867,6 +901,8 @@ impl HostEngine {
         }
 
         self.runtime.shutdown_timeout(Duration::from_secs(2));
+        // As próximas transmissões deste PC (como Client) voltam a aceitar IPv6
+        lanshare_core::ports::set_ipv6(true);
         remaining
     }
 }
@@ -1220,6 +1256,19 @@ async fn handshake(
                 .await;
             }
 
+            // Expulso 3 vezes: não entra mais nesta sala (nem com outro final de IPv6)
+            if shared.guard.is_banned(addr.ip()) {
+                return refuse(
+                    stream,
+                    addr,
+                    shared,
+                    &device_name,
+                    "voce foi expulso desta sala vezes demais".to_string(),
+                    REJECT_BANNED,
+                )
+                .await;
+            }
+
             // Senha primeiro: quem não passa nunca chega a ser registrado
             if !check_password(stream, addr, shared, &device_name).await? {
                 return Ok(None);
@@ -1270,7 +1319,8 @@ async fn handshake(
     }
 }
 
-/// Se a sala tem senha, pede ao Client (até MAX_PASSWORD_ATTEMPTS vezes).
+/// Se a sala tem senha, pede ao Client. As tentativas (MAX_PASSWORD_ATTEMPTS) são por endereço
+/// e valem para a sala inteira: reconectar não dá tentativas novas. Esgotou = só numa sala nova.
 /// Devolve true se pode entrar; false se foi recusado (a recusa já foi enviada).
 async fn check_password(
     stream: &mut Link,
@@ -1281,9 +1331,30 @@ async fn check_password(
     let Some(expected) = &shared.password else {
         return Ok(true); // sala sem senha
     };
+    let ip = addr.ip();
 
-    for attempt in 1..=MAX_PASSWORD_ATTEMPTS {
-        write_message(stream, &Message::PasswordRequired).await?;
+    loop {
+        let attempts_left = shared.guard.password_attempts_left(ip);
+        if attempts_left == 0 {
+            refuse(
+                stream,
+                addr,
+                shared,
+                name,
+                "tentativas de senha esgotadas nesta sala".to_string(),
+                REJECT_PASSWORD_LOCKED,
+            )
+            .await?;
+            return Ok(false);
+        }
+
+        write_message(
+            stream,
+            &Message::PasswordRequired {
+                attempts_left: Some(attempts_left),
+            },
+        )
+        .await?;
 
         let reply = match tokio::time::timeout(PASSWORD_TIMEOUT, read_message(stream)).await {
             Ok(reply) => reply?,
@@ -1305,13 +1376,28 @@ async fn check_password(
             Message::Password { password } if password == **expected => return Ok(true),
 
             Message::Password { .. } => {
+                let left = shared.guard.wrong_password(ip);
                 shared.events.emit(HostEvent::PasswordFailed {
                     name: name.to_string(),
                     addr: addr.to_string(),
-                    attempt,
+                    attempt: MAX_PASSWORD_ATTEMPTS - left,
                     max_attempts: MAX_PASSWORD_ATTEMPTS,
                 });
                 tokio::time::sleep(WRONG_PASSWORD_DELAY).await;
+
+                // A última tentativa errou: sem mais chances nesta sala
+                if left == 0 {
+                    refuse(
+                        stream,
+                        addr,
+                        shared,
+                        name,
+                        "senha incorreta (tentativas esgotadas nesta sala)".to_string(),
+                        REJECT_PASSWORD_LOCKED,
+                    )
+                    .await?;
+                    return Ok(false);
+                }
             }
 
             outra => {
@@ -1322,17 +1408,6 @@ async fn check_password(
             }
         }
     }
-
-    refuse(
-        stream,
-        addr,
-        shared,
-        name,
-        "senha incorreta".to_string(),
-        REJECT_WRONG_PASSWORD,
-    )
-    .await?;
-    Ok(false)
 }
 
 /// Responde "recusado" ao Client e avisa por evento.

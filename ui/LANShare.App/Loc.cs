@@ -264,6 +264,13 @@ internal static class Loc
         ["Client_CheckingPassword"] = new[] { "Verificando a senha...", "Checking the password...", "Verificando la contraseña..." },
         ["Client_ProtectedRoom"] = new[] { "Sala protegida", "Protected room", "Sala protegida" },
         ["Client_WrongPassword"] = new[] { "Senha incorreta. Tente novamente.", "Wrong password. Try again.", "Contraseña incorrecta. Inténtalo de nuevo." },
+        ["Client_AttemptsLeft"] = new[] { "Tentativas restantes: {0}.", "Attempts left: {0}.", "Intentos restantes: {0}." },
+        ["Client_LastAttempt"] = new[]
+        {
+            "Última tentativa: se errar, só dá para entrar numa sala nova.",
+            "Last attempt: if it fails, you can only join a new room.",
+            "Último intento: si fallas, solo podrás entrar en una sala nueva.",
+        },
         ["Client_WaitingStream"] = new[] { "Conectado. Aguardando a transmissão do Host.", "Connected. Waiting for the Host's stream.", "Conectado. Esperando la transmisión del Host." },
         ["Client_KickedDefault"] = new[] { "Você foi removido pelo Host.", "You were removed by the Host.", "El Host te ha expulsado de la sala." },
         ["Client_VideoError"] = new[] { "Erro no vídeo.", "Video error.", "Error de vídeo." },
@@ -470,12 +477,32 @@ internal static class Loc
         ["Settings_FirewallCancelled"] = new[] { "Cancelado (o Windows não deu permissão).", "Cancelled (Windows did not grant permission).", "Cancelado (Windows no dio permiso)." },
         ["Host_Ipv6Header"] = new[] { "Conexão direta (IPv6, sem VPN)", "Direct connection (IPv6, no VPN)", "Conexión directa (IPv6, sin VPN)" },
         ["Host_Ipv6Copy"] = new[] { "Copiar", "Copy", "Copiar" },
+        ["Host_ModeLan"] = new[] { "Conexão via LAN", "LAN connection", "Conexión por LAN" },
+        ["Host_ModeIpv6"] = new[] { "Conexão IPv6", "IPv6 connection", "Conexión IPv6" },
+        ["Host_NoIpv6"] = new[]
+        {
+            "Este PC não tem IPv6 público: a sala abriu, mas ninguém de fora da rede consegue entrar por IPv6. Use a conexão via LAN (rede local ou VPN).",
+            "This PC has no public IPv6: the room is open, but nobody outside the network can join over IPv6. Use the LAN connection (local network or VPN).",
+            "Este PC no tiene IPv6 público: la sala se abrió, pero nadie fuera de la red puede entrar por IPv6. Usa la conexión por LAN (red local o VPN).",
+        },
+        ["Host_InternetWarning"] = new[]
+        {
+            "⚠ Esta sala pode ser acessada pela internet (se o roteador liberar as portas). Compartilhe o endereço só com pessoas de confiança.",
+            "⚠ This room can be reached from the internet (if the router allows the ports). Share the address only with people you trust.",
+            "⚠ Esta sala puede ser accesible desde internet (si el router permite los puertos). Comparte la dirección solo con personas de confianza.",
+        },
+        ["Host_InternetWarningNoPassword"] = new[]
+        {
+            "⚠ Sala sem senha e possivelmente acessível pela internet: quem tiver o seu IPv6 pode entrar. Feche a sala e defina uma senha.",
+            "⚠ Room without a password and possibly reachable from the internet: anyone with your IPv6 can join. Close the room and set a password.",
+            "⚠ Sala sin contraseña y posiblemente accesible desde internet: quien tenga tu IPv6 puede entrar. Cierra la sala y pon una contraseña.",
+        },
         ["Host_Ipv6Copied"] = new[] { "Copiado!", "Copied!", "¡Copiado!" },
         ["Host_Ipv6Hint"] = new[]
         {
-            "Para quem está fora da sua rede: a pessoa cola este endereço no campo de IP. O seu roteador precisa liberar as portas UDP {0} para este PC.",
-            "For people outside your network: they paste this address into the IP field. Your router must allow UDP ports {0} for this PC.",
-            "Para quien está fuera de tu red: pega esta dirección en el campo de IP. Tu router debe permitir los puertos UDP {0} para este PC.",
+            "Copia o seu endereço IPv6 (ele não aparece na tela). Para quem está fora da sua rede: a pessoa cola este endereço no campo de IP. O seu roteador precisa liberar as portas UDP {0} para este PC.",
+            "Copies your IPv6 address (it is not shown on screen). For people outside your network: they paste this address into the IP field. Your router must allow UDP ports {0} for this PC.",
+            "Copia tu dirección IPv6 (no se muestra en pantalla). Para quien está fuera de tu red: pega esta dirección en el campo de IP. Tu router debe permitir los puertos UDP {0} para este PC.",
         },
         ["Settings_Updates"] = new[] { "Atualizações", "Updates", "Actualizaciones" },
         ["Settings_AutoUpdate"] = new[] { "Verificar atualizações automaticamente", "Check for updates automatically", "Buscar actualizaciones automáticamente" },

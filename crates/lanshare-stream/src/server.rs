@@ -386,13 +386,22 @@ impl StreamSink for StreamServer {
 }
 
 /// A primeira porta fixa livre; todas ocupadas (ex.: dois LANShare no mesmo PC) = o Windows escolhe.
+/// Na sala "via LAN" (ports::ipv6() desligado), só IPv4.
 fn bind_stream_port() -> io::Result<Listener> {
+    let bind = |port: u16| {
+        if ports::ipv6() {
+            Listener::bind_dual_stack(port)
+        } else {
+            Listener::bind((std::net::Ipv4Addr::UNSPECIFIED, port).into())
+        }
+    };
+
     for port in ports::stream_ports() {
-        if let Ok(listener) = Listener::bind_dual_stack(port) {
+        if let Ok(listener) = bind(port) {
             return Ok(listener);
         }
     }
-    Listener::bind_dual_stack(0)
+    bind(0)
 }
 
 /// Aceita espectadores até o servidor parar.

@@ -10,7 +10,7 @@
 use crate::discovery::DISCOVERY_PORT;
 use crate::protocol::DEFAULT_PORT;
 use std::ops::RangeInclusive;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
 /// Quantas portas a faixa tem (sala, descoberta ou folga, e 8 transmissões).
 pub const RANGE_LEN: u16 = 10;
@@ -22,6 +22,19 @@ const STREAM_OFFSET: u16 = 2;
 const MIN_PORT: u16 = 1024;
 
 static ROOM_PORT: AtomicU16 = AtomicU16::new(DEFAULT_PORT);
+
+/// As transmissões deste PC também escutam em IPv6? (Na sala "via LAN" o Host desliga.)
+static IPV6: AtomicBool = AtomicBool::new(true);
+
+/// Liga/desliga o IPv6 nas próximas transmissões deste PC.
+pub fn set_ipv6(enabled: bool) {
+    IPV6.store(enabled, Ordering::Relaxed);
+}
+
+/// As transmissões deste PC escutam em IPv6 (além do IPv4)?
+pub fn ipv6() -> bool {
+    IPV6.load(Ordering::Relaxed)
+}
 
 /// A porta pode ser usada? A faixa inteira precisa caber e não pode pegar a porta da descoberta
 /// (só a faixa padrão, que já foi pensada em volta dela).

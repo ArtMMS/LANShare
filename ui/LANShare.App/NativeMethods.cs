@@ -288,13 +288,15 @@ internal static class NativeMethods
 
     // ───────────── Host ─────────────
 
-    public static (bool Ok, string? Error) HostStart(string? password, int? maxClients, string? roomName)
+    /// `ipv6`: true = conexão IPv6 (direto pela internet); false = via LAN (só IPv4: rede local e VPN).
+    public static (bool Ok, string? Error) HostStart(string? password, int? maxClients, string? roomName, bool ipv6)
     {
         var json = JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["password"] = string.IsNullOrEmpty(password) ? null : password,
             ["max_clients"] = maxClients,
             ["room_name"] = string.IsNullOrWhiteSpace(roomName) ? null : roomName,
+            ["ipv6"] = ipv6,
         });
         return CallWithString(json, lanshare_host_start);
     }

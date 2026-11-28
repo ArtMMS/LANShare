@@ -291,11 +291,14 @@ async fn handshake(
                 ..
             } => return Ok(Some((client_id, display_name, users))),
 
-            Message::PasswordRequired => {
+            Message::PasswordRequired { attempts_left } => {
                 if asked_before {
                     println!("[client] Senha incorreta. Tente novamente.");
                 } else {
                     println!("[client] Esta sala tem senha.");
+                }
+                if let Some(left) = attempts_left {
+                    println!("[client] Tentativas restantes: {left}");
                 }
                 asked_before = true;
 

@@ -44,6 +44,8 @@ pub enum HostEvent {
         local_addresses: Vec<LocalAddress>,
         /// Porta da sala (UDP; a faixa para liberar no roteador é porta até porta + 9).
         port: u16,
+        /// Conexão IPv6 (true) ou via LAN (false: só IPv4).
+        ipv6: bool,
         /// Endereço para a conexão direta pela internet ("[ipv6]:porta").
         /// None = este PC não tem IPv6 público.
         public_ipv6: Option<String>,

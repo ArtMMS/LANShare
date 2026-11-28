@@ -17,8 +17,8 @@ use lanshare_core::i18n::tr;
 use lanshare_core::protocol::{
     read_message, write_message, Message, SfxFrame, StreamKind, StreamQuality, UserInfo,
     MAX_AVATAR_LEN, PROTOCOL_VERSION,
-    REJECT_PASSWORD_TIMEOUT, REJECT_PROTOCOL_MISMATCH, REJECT_ROOM_FULL, REJECT_USE_QUIC,
-    REJECT_WRONG_PASSWORD,
+    REJECT_BANNED, REJECT_PASSWORD_LOCKED, REJECT_PASSWORD_TIMEOUT, REJECT_PROTOCOL_MISMATCH,
+    REJECT_ROOM_FULL, REJECT_USE_QUIC, REJECT_WRONG_PASSWORD,
 };
 use lanshare_core::settings;
 use lanshare_core::sfx::{self, SfxCooldown, SfxInbox};
@@ -620,6 +620,16 @@ fn rejection_text(code: &str, reason: String) -> String {
     let text = match code {
         REJECT_ROOM_FULL => tr("sala cheia", "the room is full", "la sala está llena"),
         REJECT_WRONG_PASSWORD => tr("senha incorreta", "wrong password", "contraseña incorrecta"),
+        REJECT_PASSWORD_LOCKED => tr(
+            "senha incorreta. As tentativas acabaram: para tentar de novo, o Host precisa criar outra sala.",
+            "wrong password. No attempts left: to try again, the Host needs to create another room.",
+            "contraseña incorrecta. No quedan intentos: para intentarlo de nuevo, el Host debe crear otra sala.",
+        ),
+        REJECT_BANNED => tr(
+            "você foi expulso desta sala 3 vezes e não pode mais entrar nela.",
+            "you were kicked from this room 3 times and can no longer join it.",
+            "te expulsaron de esta sala 3 veces y ya no puedes entrar.",
+        ),
         REJECT_PASSWORD_TIMEOUT => tr(
             "tempo esgotado esperando a senha",
             "timed out waiting for the password",
@@ -1020,11 +1030,15 @@ async fn handshake(
                 })
             }
 
-            Message::PasswordRequired => {
-                // A interface mostra o campo de senha só agora
+            Message::PasswordRequired { attempts_left } => {
+                // A interface mostra o campo de senha só agora (com as tentativas que restam)
                 send(
                     events,
-                    json!({ "type": "password_required", "retry": asked_before }),
+                    json!({
+                        "type": "password_required",
+                        "retry": asked_before,
+                        "attempts_left": attempts_left,
+                    }),
                 );
                 asked_before = true;
 

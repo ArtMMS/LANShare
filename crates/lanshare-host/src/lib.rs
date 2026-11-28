@@ -12,6 +12,7 @@ mod cli;
 mod discovery;
 mod engine;
 mod events;
+mod guard;
 mod ipv6;
 mod kick;
 mod registry;

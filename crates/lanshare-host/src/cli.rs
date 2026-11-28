@@ -43,6 +43,7 @@ pub fn run() -> io::Result<()> {
         max_clients: None, // sem limite (vai virar uma opção na GUI)
         room_name: None,
         port: None, // a deste PC (padrão 47800)
+        ipv6: true, // no terminal, aceita LAN e IPv6
     })?;
 
     let (input_tx, input_rx) = mpsc::channel::<Input>();
@@ -133,6 +134,7 @@ impl EventPrinter {
                 local_addresses,
                 port,
                 public_ipv6,
+                ..
             } => {
                 match max_clients {
                     Some(max) => println!("[host] Escutando em {address} (maximo {max} clients)"),

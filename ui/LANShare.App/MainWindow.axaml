@@ -8,6 +8,43 @@
         MinWidth="720" MinHeight="480">
 
     <Window.Styles>
+        <!-- Tipo de conexão da sala (Conexão via LAN / Conexão IPv6) -->
+        <Style Selector="Button.connMode">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="0,8" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Background" Value="#1C2026" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="#2E343C" />
+            <Setter Property="Opacity" Value="0.7" />
+        </Style>
+        <Style Selector="Button.connMode:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#242930" />
+            <Setter Property="BorderBrush" Value="#3A414B" />
+        </Style>
+        <Style Selector="Button.connMode.active">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="#1E2A44" />
+            <Setter Property="BorderBrush" Value="#4F7CFF" />
+        </Style>
+        <Style Selector="Button.connMode.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#233256" />
+            <Setter Property="BorderBrush" Value="#4F7CFF" />
+        </Style>
+        <!-- Com a sala aberta a escolha trava, mas continua mostrando qual está em uso -->
+        <Style Selector="Button.connMode:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#1C2026" />
+            <Setter Property="BorderBrush" Value="#2E343C" />
+        </Style>
+        <Style Selector="Button.connMode.active:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#1E2A44" />
+            <Setter Property="BorderBrush" Value="#4F7CFF" />
+            <Setter Property="Foreground" Value="#E6E9EE" />
+        </Style>
+
         <!-- Abas do painel de escolha (Monitores inteiros / Janela específica) -->
         <Style Selector="Button.pickerTab">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -225,18 +262,24 @@
                                     <TextBlock Text="{l:Tr Host_ConnectionHeader}" FontSize="11" Opacity="0.5" Margin="0,12,0,0" />
                                     <TextBox x:Name="RoomNameBox" PlaceholderText="{l:Tr Host_RoomNamePlaceholder}" />
                                     <TextBox x:Name="PasswordBox" PlaceholderText="{l:Tr Host_PasswordPlaceholder}" PasswordChar="●" />
+
+                                    <!-- Tipo de conexão da sala: LAN/VPN (Radmin, Hamachi...) ou IPv6 (direto pela internet) -->
+                                    <Grid ColumnDefinitions="*,6,*">
+                                        <Button x:Name="LanModeButton" Grid.Column="0" Classes="connMode"
+                                                Content="{l:Tr Host_ModeLan}" />
+                                        <Button x:Name="Ipv6ModeButton" Grid.Column="2" Classes="connMode"
+                                                Content="{l:Tr Host_ModeIpv6}" />
+                                    </Grid>
+
                                     <Button x:Name="RoomButton" Content="{l:Tr Host_OpenRoom}" HorizontalAlignment="Stretch" />
 
-                                    <!-- Conexão direta pela internet: só com a sala aberta e se o PC tiver IPv6 público -->
+                                    <!-- Conexão IPv6 com a sala aberta: só o botão de copiar (o endereço não aparece na
+                                         tela, para não vazar numa transmissão). A explicação aparece parando o mouse nele. -->
                                     <StackPanel x:Name="Ipv6Panel" Spacing="4" Margin="0,12,0,0" IsVisible="False">
                                         <TextBlock Text="{l:Tr Host_Ipv6Header}" FontSize="11" Opacity="0.5" />
-                                        <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock x:Name="Ipv6Text" FontSize="12" VerticalAlignment="Center"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <Button x:Name="Ipv6CopyButton" Grid.Column="1" Content="{l:Tr Host_Ipv6Copy}"
-                                                    Padding="10,3" Margin="6,0,0,0" />
-                                        </Grid>
-                                        <TextBlock x:Name="Ipv6Hint" FontSize="11" Opacity="0.5" TextWrapping="Wrap" />
+                                        <Button x:Name="Ipv6CopyButton" Content="{l:Tr Host_Ipv6Copy}"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                ToolTip.ShowDelay="2000" />
                                     </StackPanel>
 
                                     <TextBlock x:Name="HostUsersHeader" Text="{l:Tr Room_UsersHeader}" FontSize="11" Opacity="0.5"

@@ -228,10 +228,12 @@ Direct Connection (IPv6)
 - [x] Keep LAN / VPN (Radmin, Hamachi) working as before
 
 Internet Safety
-- [ ] Limit wrong password attempts on the room per IP [3 attempts - and show in the UI how many attempts are left]
+- [x] Limit wrong password attempts on the room per IP [3 attempts - and show in the UI how many attempts are left]
    - If the limit is reached, there will be needed to create another room
-- [ ] Warning when opening a room reachable from the internet
-- [ ] Keep the kick limit (blocked after 3 kicks) working with IPv6 addresses
+- [x] Warning when opening a room reachable from the internet
+- [x] Keep the kick limit (blocked after 3 kicks) working with IPv6 addresses
+- [ ] Make possible to make the host make another use the host insted of him.
+   - [ ] If he close abrupaptly the room, it will choose the user above to be the new host automatically
 
 - [ ] Invite Links [ 2/5 ]
    - [ ] Register the `lanshare://` protocol on Windows (current user, no admin needed)

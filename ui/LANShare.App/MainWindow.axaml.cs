@@ -568,7 +568,8 @@ public partial class MainWindow : Window
         // Se o nome ainda está sendo editado, salva antes (o motor lê o nome ao abrir a sala)
         CommitName(_profileNameBox, _profileNameError);
 
-        var (ok, error) = NativeMethods.HostStart(_passwordBox.Text, null, _roomNameBox.Text);
+        var (ok, error) = NativeMethods.HostStart(
+            _passwordBox.Text, null, _roomNameBox.Text, _preferences.HostUseIpv6);
         if (!ok)
         {
             _placeholderText.Text = error ?? Loc.T("Host_OpenError");
@@ -701,6 +702,7 @@ public partial class MainWindow : Window
             : Loc.T("Host_RoomClosed");
         _roomButton.Content = Loc.T(_roomOpen ? "Host_CloseRoom" : "Host_OpenRoom");
         _roomNameBox.IsEnabled = _passwordBox.IsEnabled = !_roomOpen;
+        UpdateConnectionModeButtons();
 
         _hostBackButton.IsVisible = !_roomOpen; // com a sala aberta, "Fechar sala" já volta ao início
 
@@ -882,6 +884,13 @@ public partial class MainWindow : Window
                         _passwordHint.Text = e.GetProperty("retry").GetBoolean()
                             ? Loc.T("Client_WrongPassword")
                             : Loc.T("Client_RoomHasPassword");
+                        // As tentativas são por endereço e valem para a sala inteira
+                        if (e.TryGetProperty("attempts_left", out var left) && left.TryGetInt32(out var attempts))
+                        {
+                            _passwordHint.Text += " " + (attempts == 1
+                                ? Loc.T("Client_LastAttempt")
+                                : Loc.F("Client_AttemptsLeft", attempts));
+                        }
                         _clientPasswordBox.Text = "";
                         _passwordPanel.IsVisible = true;
                         _clientPasswordBox.Focus();

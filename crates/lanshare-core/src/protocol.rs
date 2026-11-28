@@ -62,6 +62,10 @@ pub const REJECT_WRONG_PASSWORD: &str = "wrong_password";
 pub const REJECT_PASSWORD_TIMEOUT: &str = "password_timeout";
 /// Conexão de transmissão: o ingresso não existe, já foi usado ou venceu.
 pub const REJECT_INVALID_TICKET: &str = "invalid_ticket";
+/// As tentativas de senha deste endereço acabaram nesta sala (só numa sala nova).
+pub const REJECT_PASSWORD_LOCKED: &str = "password_locked";
+/// Este endereço foi expulso vezes demais desta sala.
+pub const REJECT_BANNED: &str = "banned";
 /// Porta TCP do Host (v14+): este Client é novo, mas o QUIC (UDP) não chegou até o Host.
 pub const REJECT_USE_QUIC: &str = "use_quic";
 
@@ -255,7 +259,11 @@ pub enum Message {
     },
 
     /// Host -> Client: esta sala tem senha; envie um Password.
-    PasswordRequired,
+    /// `attempts_left`: quantas tentativas este endereço ainda tem nesta sala.
+    PasswordRequired {
+        #[serde(default)]
+        attempts_left: Option<u32>,
+    },
 
     /// Client -> Host: a senha digitada pelo usuário.
     Password { password: String },
@@ -802,7 +810,9 @@ mod tests {
                 protocol_version: PROTOCOL_VERSION,
                 device_name: "pc-de-teste".to_string(),
             },
-            Message::PasswordRequired,
+            Message::PasswordRequired {
+                attempts_left: Some(2),
+            },
             Message::Password {
                 password: "segredo".to_string(),
             },
