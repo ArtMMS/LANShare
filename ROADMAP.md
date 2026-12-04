@@ -242,6 +242,21 @@ Internet Safety
    - [ ] Web redirect page (lanshareapp.com/join) that opens the app or offers the download [ https://lanshareapp.com/ ]
    - [x] Ask for the password when the room is protected (never put the password in the link)
 
+- [ ] Room Chat [ 2/5 ]
+   - [ ] Send and receive text messages (name, avatar and time)
+   - [ ] Clickable links (open in the default browser)
+   - [ ] Emoji picker
+   - [ ] Unread message indicator and optional notification sound
+   - [ ] Chat history only for the current session (not saved to disk)
+   - [ ] Admin commands (Host only)
+      - [ ] /ban <user> — kick and block the user's IP for this room
+      - [ ] /unban <user> — remove the block
+      - [ ] /list — show connected users and banned users
+
+- [ ] Show all Screen and Webcam Transmissions of all users on the main room screen
+   - [ ] Watch more than a transmission at a time
+   - [ ] Don't watch the transmission automatically. Do like Discord and pressa  button to join the transmission as well
+
 ---
 
 # V3.0.0 — Browser Viewer
@@ -299,17 +314,6 @@ Internet Safety
    - [ ] Widget de Transmissão ( uma janela pequena e flutuante, sempre por cima, para ver a stream enquanto usa outra coisa. )
         - Botão direito dá a opção de fechar
         - Um botão na transmissão ativa isso
-
-- [ ] Room Chat [ 2/5 ]
-   - [ ] Send and receive text messages (name, avatar and time)
-   - [ ] Clickable links (open in the default browser)
-   - [ ] Emoji picker
-   - [ ] Unread message indicator and optional notification sound
-   - [ ] Chat history only for the current session (not saved to disk)
-   - [ ] Admin commands (Host only)
-      - [ ] /ban <user> — kick and block the user's IP for this room
-      - [ ] /unban <user> — remove the block
-      - [ ] /list — show connected users and banned users
 
 - [ ] Chat Attachments [ 3/5 ]
    - [ ] File transfer channel (chunked, separate from video/audio so streams don't lag)

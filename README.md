@@ -2,10 +2,16 @@
 
 ![LANShare Logo](assets/logo.png)
 
-![Status](https://img.shields.io/badge/status-active%20development-green)
+![Maintained: no](https://img.shields.io/badge/maintained-no-red)
 ![Version](https://img.shields.io/badge/version-v2.0.0-lightblue)
 [![License](https://img.shields.io/badge/license-GPLv3-lightgrey)](LICENSE)
 [![Support LANShare](https://img.shields.io/badge/Support%20LANShare-0078D4?style=flat&logo=github&logoColor=white)](#-support-lanshare)
+
+> **This project is no longer maintained.**
+> LANShare has fulfilled its purpose and development has ended. The final version is
+> [v2.0.0](https://github.com/ArtMMS/LANShare/releases/latest), which remains available
+> for download and should keep working, but it will receive no updates, bug fixes or support.
+> Feel free to fork it under the terms of the license.
 
 LANShare is a local network application designed to share a computer's screen with other devices in real time. It aims to provide low-latency screen streaming over a LAN connection, with support for multiple users, multiple monitors, and specific window sharing.
 
