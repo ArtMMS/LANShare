@@ -5,6 +5,7 @@
 ![Maintained: no](https://img.shields.io/badge/maintained-no-red)
 ![Version](https://img.shields.io/badge/version-v2.0.0-lightblue)
 [![License](https://img.shields.io/badge/license-GPLv3-lightgrey)](LICENSE)
+![Downloads](https://img.shields.io/github/downloads/ArtMMS/LANShare/total)
 [![Support LANShare](https://img.shields.io/badge/Support%20LANShare-0078D4?style=flat&logo=github&logoColor=white)](#-support-lanshare)
 
 > **This project is no longer maintained.**
